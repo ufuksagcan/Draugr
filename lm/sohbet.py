@@ -24,6 +24,7 @@ from model import GPT, Ayar  # noqa: E402
 from ortak import CEVAP, KART, SON, SORU  # noqa: E402
 from verify import check_numbers  # noqa: E402
 from denetim import dil, konu_disi, sorunlar  # noqa: E402
+import soru_eslestir as SE  # noqa: E402
 
 
 class Draugr:
@@ -52,18 +53,31 @@ class Draugr:
             ids += self.sp.encode(f"{SORU}{q}\n{CEVAP}") + self.sp.encode(f"{c}{SON}") + self.sp.encode("\n")
         return ids + self.sp.encode(f"{SORU}{soru}\n{CEVAP}")
 
-    def cevapla(self, kart, soru, gecmis=(), deneme=4, sicaklik=0.0):
-        """kart: modelin gördüğü kart (JSON dizesi). Döner: (cevap, doğrulandı_mı, deneme_sayısı)."""
+    def cevapla(self, kart, soru, gecmis=(), deneme=4, sicaklik=0.0, anlatim=None, eslestir=True):
+        """kart: modelin gördüğü kart (JSON dizesi); anlatim: kartın doğrulanmış şablon anlatımı (varsa, yedek cevap
+        için). Döner: (cevap, doğrulandı_mı, deneme_sayısı)."""
         facts = json.loads(kart)
-        hazir = konu_disi(soru)
+        d = dil(soru)
+        ad = SE.niyet(soru) if eslestir else None
+        hazir = None if ad else konu_disi(soru)
         if hazir:  # selam ya da yıldızla ilgisiz soru: model çalıştırılmaz
             return hazir, True, 0
-        onek = self.onek(kart, gecmis, soru)
+        # Niyeti açık soru: cevabı kod verir, kartın doğrulanmış anlatımındaki ilgili cümle (model çalışmaz)
+        dogrudan = (SE.kod_cevap(ad, kart, d) if ad else None) or SE.ilgili_cumleler(ad, anlatim, kart)
+        if dogrudan and not check_numbers(dogrudan, facts):
+            return dogrudan, True, 0
+        # Anlatım yoksa modelin eğitimde gördüğü kalıpla sorulur ("ışık hızında kaç yılda varırım" → ışığın yaşı)
+        model_sorusu = SE.kalip(ad, d) if ad else soru
+        onek = self.onek(kart, gecmis, model_sorusu)
         for i in range(deneme):
             c = self._uret(onek, sicaklik if i == 0 else max(sicaklik, 0.7))
-            if self.bitti and not check_numbers(c, facts) and not sorunlar(c, soru, facts):
+            if (self.bitti and not check_numbers(c, facts) and not sorunlar(c, soru, facts)
+                    and SE.konuya_uygun(ad, c) and not SE.dokum_mu(c, soru)):
                 return c, True, i + 1
-        return ("Bu soruya kartla doğrulanmış bir cevap üretemedim." if dil(soru) == "tr" else
+        yedek = SE.ilgili_cumleler(ad, anlatim)
+        if yedek and not check_numbers(yedek, facts):
+            return yedek, True, deneme
+        return ("Bu soruya kartla doğrulanmış bir cevap üretemedim." if d == "tr" else
                 "I couldn't produce an answer that the card supports."), False, deneme
 
 
@@ -95,17 +109,51 @@ def olc(dr, yol, n, tohum=0):
     return sonuc
 
 
+def olc_serbest(dr, yol, n_kart=10, eslestir=True, tohum=0):
+    """Eğitimde geçmeyen sorularla "soruyu yanıtladı mı" ölçümü (lm/olcum/serbest_sorular.json).
+    Bir cevap ancak doğrulanmışsa, beklenen konudan söz ediyorsa ve kartı dökmüyorsa "yanıtladı" sayılır."""
+    sorular = json.load(open(os.path.join(KOK, "olcum", "serbest_sorular.json"), encoding="utf-8"))["sorular"]
+    kartlar = {}
+    for line in open(yol, encoding="utf-8"):
+        r = json.loads(line)
+        if r["id"].startswith(("phobetor", "dso", "cmp")):
+            continue
+        k = kartlar.setdefault(r["id"], {"kart": r["kart"]})
+        if r["tip"] == "anlat":
+            k[r["dil"]] = r["mesajlar"][0]["cevap"]
+    secim = [k for k in kartlar.values() if "tr" in k and "en" in k]
+    random.Random(tohum).shuffle(secim)
+    toplam = yanit = 0
+    odak = 0.0
+    for k in secim[:n_kart]:
+        for soru, beklenen in sorular:
+            anl = k[dil(soru)]
+            c, ok, _ = dr.cevapla(k["kart"], soru, anlatim=anl, eslestir=eslestir)
+            toplam += 1
+            yanit += ok and SE.konuya_uygun(beklenen, c) and not SE.dokum_mu(c, soru)
+            odak += SE.odak_puani(beklenen, c, k["kart"], ok, soru)
+    print(f"{toplam} serbest soru üzerinde (eşleştirme {'açık' if eslestir else 'kapalı'}): "
+          f"soruyu yanıtlayan doğrulanmış cevap %{100 * yanit / toplam:.1f}, "
+          f"odak puanı (her fazladan kart bilgisi -0,25) %{100 * odak / toplam:.1f}")
+    return yanit / toplam
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
     ap.add_argument("--sp", required=True)
     ap.add_argument("--olc", help="sohbet test.jsonl: doğruluk ölçümü")
     ap.add_argument("--n", type=int, default=300)
+    ap.add_argument("--olc_serbest", help="sohbet test.jsonl: eğitimde geçmeyen sorularla 'soruyu yanıtladı mı' ölçümü")
+    ap.add_argument("--n_kart", type=int, default=10)
+    ap.add_argument("--eslestirme_yok", action="store_true", help="soru eşleştirmeyi kapat (karşılaştırma için)")
     ap.add_argument("--kart")
     ap.add_argument("--soru")
     a = ap.parse_args()
     dr = Draugr(a.model, a.sp)
-    if a.olc:
+    if a.olc_serbest:
+        olc_serbest(dr, a.olc_serbest, a.n_kart, not a.eslestirme_yok)
+    elif a.olc:
         olc(dr, a.olc, a.n)
     elif a.kart:
         if a.soru:

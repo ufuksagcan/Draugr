@@ -1,0 +1,165 @@
+{
+ "_aciklama": "Eğitim verisinde hiç geçmeyen, kullanıcıların gerçekten sorabileceği biçimde yazılmış sorular ve beklenen konuları. 'Soruyu yanıtladı mı' ölçümü için (sohbet.py --olc_serbest).",
+ "sorular": [
+  [
+   "ışık hızında ne kadar sürede varırım",
+   "isik_yolu"
+  ],
+  [
+   "Işıkla gitsem kaç yıl sürer?",
+   "isik_yolu"
+  ],
+  [
+   "Işığının bize ulaşması ne kadar sürüyor?",
+   "isik_yolu"
+  ],
+  [
+   "How long does it take light to get there?",
+   "isik_yolu"
+  ],
+  [
+   "At the speed of light, how many years would the trip take?",
+   "isik_yolu"
+  ],
+  [
+   "Dünya'ya mesafesi ne?",
+   "uzaklik"
+  ],
+  [
+   "Bizden ne kadar ötede?",
+   "uzaklik"
+  ],
+  [
+   "kaç ışık yılı ötede bu",
+   "uzaklik"
+  ],
+  [
+   "How far from Earth?",
+   "uzaklik"
+  ],
+  [
+   "What's the distance to this star?",
+   "uzaklik"
+  ],
+  [
+   "yüzeyi kaç derece",
+   "sicaklik"
+  ],
+  [
+   "Bu yıldızın sıcaklık değeri nedir?",
+   "sicaklik"
+  ],
+  [
+   "Ne kadar sıcak acaba?",
+   "sicaklik"
+  ],
+  [
+   "What's its surface temperature in kelvin?",
+   "sicaklik"
+  ],
+  [
+   "How warm is the surface?",
+   "sicaklik"
+  ],
+  [
+   "Güneş'le kıyasla ne kadar büyük",
+   "yaricap"
+  ],
+  [
+   "Çapı ne kadar?",
+   "yaricap"
+  ],
+  [
+   "Büyüklüğü nedir?",
+   "yaricap"
+  ],
+  [
+   "How big is this star compared to the Sun?",
+   "yaricap"
+  ],
+  [
+   "Güneş'ten ağır mı?",
+   "kutle"
+  ],
+  [
+   "Kütlesi kaç Güneş?",
+   "kutle"
+  ],
+  [
+   "How heavy is it?",
+   "kutle"
+  ],
+  [
+   "Hangi takımyıldızın içinde?",
+   "takimyildiz"
+  ],
+  [
+   "Which constellation should I look at?",
+   "takimyildiz"
+  ],
+  [
+   "Metal oranı yüksek mi?",
+   "kimya"
+  ],
+  [
+   "Nelerden oluşuyor bu yıldız?",
+   "kimya"
+  ],
+  [
+   "What is its chemical composition?",
+   "kimya"
+  ],
+  [
+   "Tayf sınıfı nedir?",
+   "tur"
+  ],
+  [
+   "Neden bu renkte görünüyor?",
+   "tur"
+  ],
+  [
+   "What spectral type is it?",
+   "tur"
+  ],
+  [
+   "Bize doğru mu geliyor yoksa uzaklaşıyor mu?",
+   "hiz"
+  ],
+  [
+   "Is it coming toward us?",
+   "hiz"
+  ],
+  [
+   "Parlaklığı zamanla değişiyor mu?",
+   "degisken"
+  ],
+  [
+   "Is it a variable star?",
+   "degisken"
+  ],
+  [
+   "yıldızın gezegeni var mı",
+   "gezegen"
+  ],
+  [
+   "eş değil gezegeni var mı onu soruyorum",
+   "gezegen"
+  ],
+  [
+   "Does this star have planets?",
+   "gezegen"
+  ],
+  [
+   "konumu ne bu yıldızın",
+   "takimyildiz"
+  ],
+  [
+   "Gökyüzünde nerede bulurum?",
+   "takimyildiz"
+  ],
+  [
+   "Where is it in the sky?",
+   "takimyildiz"
+  ]
+ ]
+}
