@@ -14,6 +14,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import denetim as D  # noqa: E402
 import sohbet2  # noqa: E402
+import soru_eslestir as SE  # noqa: E402
 
 
 def kalip(r):
@@ -35,6 +36,10 @@ def main(cikti):
         # soru konusu (katlanmış, büyük/küçük harf duyarsız), cevaptaki konu izleri, eğitimdeki soru biçimleri
         "SORU_KONU": [[k, D.katla(p)] for k, p in D.SORU_KONU],
         "CEVAP_KONU": D.CEVAP_KONU, "KANONIK": D.KANONIK,
+        # lm/soru_eslestir.py: niyet, kalıp soru, cevap konusu, kodla cevap için alan → konu (hepsi re.I)
+        "SE": {"NIYETLER": [[ad, p.pattern] for ad, p in SE.NIYETLER], "KALIP": SE.KALIP,
+               "CEVAP": {k: r.pattern for k, r in SE.CEVAP.items()}, "ATLA": SE.ATLA.pattern, "ANLAT": SE.ANLAT.pattern,
+               "ALAN_KONU": SE.ALAN_KONU, "KOMSU": {k: sorted(v) for k, v in SE.KOMSU.items()}},
     }
     with open(cikti, "w", encoding="utf-8") as f:
         f.write("// Üretildi: Draugr reposu, lm/site_kurallari.py (lm/denetim.py + lm/sohbet2.py SABIT). Elle değiştirmeyin.\n")

@@ -250,7 +250,8 @@ def kod_cevap(ad, kart, dil):
            "yas": ("Kartta yaş tahmini yok.", "The card has no age estimate."),
            "yaricap": ("Kartta yarıçap ölçümü yok.", "The card has no radius measurement."),
            "hiz": ("Kartta dikine hız ölçümü yok.", "The card has no radial velocity measurement.")}
-    if "dso" in str(kart.get("tip", "")) or "boyut_yaydk" in kart or "kutle_milyar" in kart:
+    if ("dso" in str(kart.get("tip", "")) or "boyut_yaydk" in kart or "kutle_milyar" in kart
+            or "kind" in kart or "kaynak" in kart):    # derin gök/kompakt (site kartı "kind" taşır) ve Phobetor kartı
         return None                                       # derin gök kartları kendi anlatımlarını kullanır
     if ad in ("uzaklik", "isik_yolu", "yolculuk"):
         ly, pc = _al(kart, "dist_ly"), _al(kart, "dist_pc")
