@@ -160,6 +160,46 @@
   [
    "Where is it in the sky?",
    "takimyildiz"
+  ],
+  [
+   "Çıplak gözle görebilir miyim?",
+   "gorunur"
+  ],
+  [
+   "Dürbünle görünür mü?",
+   "gorunur"
+  ],
+  [
+   "Can I see it with the naked eye?",
+   "gorunur"
+  ],
+  [
+   "Dev mi cüce mi?",
+   "evre"
+  ],
+  [
+   "Anakolda mı?",
+   "evre"
+  ],
+  [
+   "Is it a giant or a dwarf?",
+   "evre"
+  ],
+  [
+   "Güneş'ten sıcak mı?",
+   "sicaklik"
+  ],
+  [
+   "Güneşten büyük mü bu?",
+   "yaricap"
+  ],
+  [
+   "Is it older than the Sun?",
+   "yas"
+  ],
+  [
+   "Ne renk görünüyor?",
+   "tur"
   ]
  ]
 }

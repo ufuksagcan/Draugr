@@ -63,7 +63,7 @@ class Draugr:
         if hazir:  # selam ya da yıldızla ilgisiz soru: model çalıştırılmaz
             return hazir, True, 0
         # Niyeti açık soru: cevabı kod verir, kartın doğrulanmış anlatımındaki ilgili cümle (model çalışmaz)
-        dogrudan = (SE.kod_cevap(ad, kart, d) if ad else None) or SE.ilgili_cumleler(ad, anlatim, kart)
+        dogrudan = (SE.kod_cevap(ad, kart, d, soru) if ad else None) or SE.ilgili_cumleler(ad, anlatim, kart)
         if dogrudan and not check_numbers(dogrudan, facts):
             return dogrudan, True, 0
         # Anlatım yoksa modelin eğitimde gördüğü kalıpla sorulur ("ışık hızında kaç yılda varırım" → ışığın yaşı)
