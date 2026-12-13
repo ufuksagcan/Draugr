@@ -39,7 +39,8 @@ def main(cikti):
         # lm/soru_eslestir.py: niyet, kalıp soru, cevap konusu, kodla cevap için alan → konu (hepsi re.I)
         "SE": {"NIYETLER": [[ad, p.pattern] for ad, p in SE.NIYETLER], "KALIP": SE.KALIP,
                "CEVAP": {k: r.pattern for k, r in SE.CEVAP.items()}, "ATLA": SE.ATLA.pattern, "ANLAT": SE.ANLAT.pattern,
-               "ALAN_KONU": SE.ALAN_KONU, "KOMSU": {k: sorted(v) for k, v in SE.KOMSU.items()}},
+               "ALAN_KONU": SE.ALAN_KONU, "KOMSU": {k: sorted(v) for k, v in SE.KOMSU.items()},
+               "RENK": SE.RENK, "EVRE": SE.EVRE, "KIYAS": SE.KIYAS.pattern},
     }
     with open(cikti, "w", encoding="utf-8") as f:
         f.write("// Üretildi: Draugr reposu, lm/site_kurallari.py (lm/denetim.py + lm/sohbet2.py SABIT). Elle değiştirmeyin.\n")
