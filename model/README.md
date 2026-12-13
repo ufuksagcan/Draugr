@@ -1,6 +1,6 @@
-# Draugr v0.1 (kucuk, 42 milyon parametre)
+# Draugr v0.2 (kucuk, 42 milyon parametre)
 
-Sıfırdan eğitilmiş ilk Draugr. 8 katman, d512, 32 bin parçalık sözlük, 1024 parça bağlam.
+Sıfırdan eğitilmiş Draugr. v0.2 Poltergeist tahminlerini (`pg`) ve Phobetor cisim kartlarını da anlatıyor. Selam, konu dışı ve "kart bunu söylemiyor" sorularına da uygun cevap veriyor. 8 katman, d512, 32 bin parçalık sözlük, 1024 parça bağlam.
 
 | Dosya | Ne |
 |---|---|
@@ -9,8 +9,13 @@ Sıfırdan eğitilmiş ilk Draugr. 8 katman, d512, 32 bin parçalık sözlük, 1
 
 **Eğitim:** Colab L4'te yapıldı. Ön eğitimde 1,5 milyar parça işlendi: Türkçe web ve Vikipedi, Türkçe ve İngilizce astronomi metni. Ardından 150 milyon parçalık kart sohbeti eğitimi yapıldı.
 
-**Ölçüm** (594 test sorusu): uydurma sayı içermeyen cevap %100, doğru sayıların hepsini veren cevap %93,6.
-fp16 kopya, özgün fp32 modelle aynı cevapları veriyor (15 test sorusunda 15'i aynı).
+**Ölçüm (v0.2)** 645 test sorusu üzerinde yapıldı. Test soruları Poltergeist'li yıldızları, Phobetor cisimlerini ve zor soruları da içeriyor.
+- Uydurmasız cevap (sayı ve konu karta uygun, dil doğru): yeniden denemeyle %98,1, ilk denemede %91,0.
+- Doğru sayıların hepsini veren cevap: %89,1.
+
+Bu ölçüm, cevap uzunluğu 200 parçayla sınırlıyken yapıldı. Uzun anlatımlar (20 elementli Poltergeist satırı gibi) bu sınırda kesiliyordu. Sınır artık 900 parça ve model bu cevapları da tam veriyor.
+
+v0.1 (yalnızca yıldız kartları): uydurmasız %100, doğru sayıların hepsi %93,6.
 
 ## Kullanım
 
