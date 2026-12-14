@@ -4,6 +4,8 @@
 ağırlıkları da burada sıfırdan eğitilir. README'deki dört kural geçerli; en önemlisi **hiçbir sayı uydurulmaz**:
 modelin her cevabı `data/verify.py`'den ve `lm/denetim.py`'den geçer: kartta olmayan bir sayı ya da konu, soruyla aynı dilde olmayan bir cümle veya yarım kalmış bir parantez içeren cevap kullanıcıya gösterilmez.
 
+Veri kaynakları, lisansları, fastText süzgecinin isabeti ve verilen kararlar: [`VERI_TOPLAMA.md`](VERI_TOPLAMA.md).
+
 ## Nerede ne çalışır
 
 | Ne | Nerede | Not defteri |
