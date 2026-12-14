@@ -127,7 +127,7 @@ def gom_int8(yol, d_model):
     onnx.save(m, yol)
 
 
-def sozluk_aktar(sp_yolu, cikti):
+def sozluk_aktar(sp_yolu, cikti, blok=None):
     """SentencePiece BPE sözlüğünü tarayıcıdaki parçalayıcı için JSON'a yazar: [parça, puan, tür]."""
     import sentencepiece as spm
     from sentencepiece import sentencepiece_model_pb2 as pb
@@ -140,7 +140,7 @@ def sozluk_aktar(sp_yolu, cikti):
     # BPE puanı sözlükteki sıraya göre azalır: tarayıcı puan yerine kimliği kullanır (küçük kimlik önce birleşir)
     normal = [(i, p.score) for i, p in enumerate(mp.pieces) if p.type == pb.ModelProto.SentencePiece.NORMAL]
     assert all(a[1] > b[1] for a, b in zip(normal, normal[1:])), "puanlar sıraya göre azalmıyor"
-    json.dump({"parcalar": [p.piece for p in mp.pieces], "turler": [int(p.type) for p in mp.pieces]},
+    json.dump({"parcalar": [p.piece for p in mp.pieces], "turler": [int(p.type) for p in mp.pieces], **({"blok": blok} if blok else {})},
               open(cikti, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
     parcalar = mp.pieces
     print("sözlük:", len(parcalar), "parça →", cikti, os.path.getsize(cikti) // 1024, "KB")
@@ -153,10 +153,10 @@ def main():
     ap.add_argument("--sozluk", help="draugr_sp.model: tarayıcı için JSON sözlük de yazılır")
     a = ap.parse_args()
     os.makedirs(os.path.dirname(os.path.abspath(a.cikti)), exist_ok=True)
-    m, _ = yukle(a.model)
+    m, ayar = yukle(a.model)
     aktar(m, a.cikti)
-    if a.sozluk:
-        sozluk_aktar(a.sozluk, os.path.splitext(a.cikti)[0] + "_sozluk.json")
+    if a.sozluk:   # bağlam uzunluğu da sözlükle gider: tarayıcı geçmişi buna göre kırpar
+        sozluk_aktar(a.sozluk, os.path.splitext(a.cikti)[0] + "_sozluk.json", ayar["blok"])
 
 
 if __name__ == "__main__":

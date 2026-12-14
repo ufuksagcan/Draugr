@@ -22,6 +22,7 @@ from verify import check_numbers  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from denetim import konu_disi  # noqa: E402
 from tahmin_kartlari import pg_uret, pg_cumleler, phobetor_uret, phobetor_cumleler  # noqa: E402
+import derin_sohbet as DS  # noqa: E402
 
 # Modelin gördüğü özel işaretler (tokenizer'da tek parça)
 KART, SORU, CEVAP, SON = "<|kart|>", "<|soru|>", "<|cevap|>", "<|son|>"
@@ -29,12 +30,14 @@ KART, SORU, CEVAP, SON = "<|kart|>", "<|soru|>", "<|cevap|>", "<|son|>"
 
 def yuvarla(x):
     """Kart sayısını 4 anlamlı basamağa indirir (girdi kısa kalsın)."""
+    if isinstance(x, int) and not isinstance(x, bool) and abs(x) >= 10 ** 16:
+        x = float(x)               # 3349999999999999968097251360768 gibi bozuk yazımlar yerine 3.35e+30
     if isinstance(x, bool) or not isinstance(x, float):
         return x
     if x == 0 or not math.isfinite(x):
         return x
     r = round(x, 3 - int(math.floor(math.log10(abs(x)))))
-    return int(r) if r == int(r) and abs(r) >= 1000 else r
+    return int(r) if r == int(r) and 1000 <= abs(r) < 10 ** 16 else r
 
 
 def kart_girdisi(facts):
@@ -68,7 +71,7 @@ TR_BOL = re.compile(r"(?<=[.)])\s+(?=[A-ZÇĞİÖŞÜ\[])")
 EN_BOL = re.compile(r"(?<=[.)])\s+(?=[A-Z\[])")
 
 
-def cumleler(kart):
+def cumleler(kart, kurallar=None):
     """[(konular, tr_cümle, en_cümle)]; TR/EN cümle sayısı tutmazsa satır bütün alınır."""
     out = []
     for a, b in zip(kart["narration_tr"].split("\n"), kart["narration_en"].split("\n")):
@@ -76,6 +79,9 @@ def cumleler(kart):
         if len(sa) != len(sb):
             sa, sb = [a], [b]
         for x, y in zip(sa, sb):
+            if kurallar:                       # derin gök / kompakt cisim kartı
+                out.append((kurallar(x), x, y))
+                continue
             konular = {k for k, p in KURALLAR if re.search(p, x)}
             if "evrim" in konular:
                 konular.discard("evrim")
@@ -209,7 +215,9 @@ SOYLEMIYOR_CEVAP = ("Bu güzel bir soru ama kart bunu söylemiyor. Ben yalnızca
 
 
 def soru_sec(rng, k, d, cisim=False):
-    if cisim:
+    if cisim == "derin":
+        havuz = list(DS.SORULAR[k][d])
+    elif cisim:
         havuz = list(CISIM_SORULAR[k][d])
     else:
         havuz = list(SORULAR.get(k, YENI_SORULAR.get(k, ([], [])))[d]) + list(EK_SORULAR.get(k, ([], []))[d])
@@ -222,7 +230,7 @@ def soru_sec(rng, k, d, cisim=False):
     return q
 
 
-def ek_tur(rng, d):
+def ek_tur(rng, d, soylemiyor=None):
     """Sohbete serpiştirilen selam / konu dışı / kartın söylemediği soru turu (ya da None)."""
     r = rng.random()
     if r < 0.12:
@@ -232,7 +240,7 @@ def ek_tur(rng, d):
         q = rng.choice(KONU_DISI[d])
         return q, konu_disi(q)
     if r < 0.30:
-        return rng.choice(KART_SOYLEMIYOR[d]), SOYLEMIYOR_CEVAP[d]
+        return rng.choice((soylemiyor or KART_SOYLEMIYOR)[d]), SOYLEMIYOR_CEVAP[d]
     return None
 
 
@@ -247,7 +255,16 @@ def kart_sohbetleri(kart, rng, n_soru=2):
     """kart: {"id", "facts", "narration_tr", "narration_en"} (yıldız) ya da {"id", "facts", "cumleler"} (Phobetor)."""
     girdi, f = kart_girdisi(kart["facts"])
     cisim = "cumleler" in kart
-    if cisim:
+    derin = kart.get("stratum", "").startswith(("dso_", "cmp_"))
+    sabit, soylemiyor = (DS.SABIT, DS.KART_SOYLEMIYOR) if derin else ("", None)
+    if derin:
+        cs = cumleler(kart, DS.konular)
+        anlatim = [kart["narration_tr"], kart["narration_en"]]
+        yok = DS.YOK
+        anlat_sorulari = DS.ANLAT.get(DS.grup(kart["stratum"]), DS.GENEL_ANLAT)
+        anlat_sorulari = (anlat_sorulari[0] + DS.GENEL_ANLAT[0][:2], anlat_sorulari[1] + DS.GENEL_ANLAT[1][:2])
+        cisim = "derin"
+    elif cisim:
         cs = kart["cumleler"]
         anlatim = ["\n".join(c[1] for c in cs), "\n".join(c[2] for c in cs)]
         yok = CISIM_YOK
@@ -266,17 +283,21 @@ def kart_sohbetleri(kart, rng, n_soru=2):
             var.setdefault(k, ([], []))
             var[k][0].append(tr)
             var[k][1].append(en)
-    soruyla = sorted(k for k in var if (k in CISIM_SORULAR if cisim else (k in SORULAR or k in YENI_SORULAR)))
+    if cisim == "derin":
+        soruyla = sorted(k for k in var if k in DS.SORULAR)
+    else:
+        soruyla = sorted(k for k in var if (k in CISIM_SORULAR if cisim else (k in SORULAR or k in YENI_SORULAR)))
+        anlat_sorulari = ANLAT_CISIM if cisim else ANLAT
     eksik = [k for k in yok if k not in var]
     out = []
     for d in (0, 1):
         dil = "tr" if d == 0 else "en"
-        tur = [(rng.choice((ANLAT_CISIM if cisim else ANLAT)[d]), anlatim[d])]
+        tur = [(rng.choice(anlat_sorulari[d]), anlatim[d])]
         if rng.random() < 0.3 and soruyla:
             k = rng.choice(soruyla)
             tur.append((soru_sec(rng, k, d, cisim), " ".join(var[k][d])))
         if rng.random() < 0.3:
-            e = ek_tur(rng, d)
+            e = ek_tur(rng, d, soylemiyor)
             if e:
                 tur.insert(0 if rng.random() < 0.5 else len(tur), e)
         out.append((dil, "anlat", tur))
@@ -286,14 +307,14 @@ def kart_sohbetleri(kart, rng, n_soru=2):
             if eksik and rng.random() < 0.25:
                 k = rng.choice(eksik)
                 tur.insert(rng.randint(0, len(tur)), (soru_sec(rng, k, d, cisim), yok[k][d]))
-            e = ek_tur(rng, d)
+            e = ek_tur(rng, d, soylemiyor)
             if e:
                 tur.insert(rng.randint(0, len(tur)), e)
             if tur:
                 out.append((dil, "soru", tur))
     sonuc, red = [], 0
     for dil, tip, tur in out:
-        if any(check_numbers(a, f) for _, a in tur):
+        if any(check_numbers(a, f, sabit) for _, a in tur):
             red += 1
             continue
         sonuc.append({"id": kart["id"], "dil": dil, "tip": tip, "kart": girdi,
@@ -318,6 +339,8 @@ def main():
     ap.add_argument("--tohum", type=int, default=7)
     ap.add_argument("--pg_oran", type=float, default=0.45, help="Poltergeist tahmini eklenen yıldız kartı oranı")
     ap.add_argument("--cisim_oran", type=float, default=0.3, help="yıldız kartı başına Phobetor cisim kartı")
+    ap.add_argument("--derin", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "veri", "derin", "kartlar.jsonl.gz"),
+                    help="derin gök ve kompakt cisim kartları (data/narrate_deep.js); yoksa atlanır")
     a = ap.parse_args()
     os.makedirs(a.cikti, exist_ok=True)
     rng = random.Random(a.tohum)
@@ -338,6 +361,11 @@ def main():
                     if rng.random() < a.cisim_oran:   # Phobetor cisim kartları yıldız kartlarının arasına
                         f = phobetor_uret(rng)
                         yield {"id": f"phobetor:{bolum}:{n}", "facts": f, "cumleler": phobetor_cumleler(f)}
+                # Sitedeki galaksi, bulutsu, küme, pulsar ve kara delik kartları (kimliğe göre bölünmüş)
+                if a.derin and os.path.exists(a.derin):
+                    for kart in DS.oku(a.derin):
+                        if DS.bolum(kart["id"]) == bolum:
+                            yield kart
             for kart in kartlar():
                 ss, r = kart_sohbetleri(kart, rng, a.soru)
                 red += r
