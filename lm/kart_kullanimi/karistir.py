@@ -3,7 +3,10 @@
 Kartsız veri iki yoldan verilebilir:
   --temel dosya.jsonl[.gz] ...  Her satırda ya `mesajlar` ([{soru, cevap}]) ya `soru`+`cevap` ya da `soru`+`qwen_cevap`.
   --qwen klasör                 draugr/qwen_buyuk: iki hakemin de doğru dediği, bayraksız Qwen cevapları.
-Kart örneği sayısı, toplamın `--oran` kadarı olacak şekilde seçilir (varsayılan %15).
+Kart örneği sayısı, kartsız verinin üstüne `--oran` kadar olacak şekilde seçilir (varsayılan %15).
+  --sohbet klasör               Eski kartlı sohbet verisi (draugr/sohbet_v2: train/val/test.jsonl.gz). Türkçeyi korumak
+                                için `--sohbet-sayi` kadar sohbet, kendi bölmesinden alınır (varsayılan yalnızca Türkçe).
+                                Kartı satır satır anlatan "anlat" turları atılır (kopyalama alışkanlığı bunlardan geliyordu).
 Kart örnekleri yıldıza göre bölünür (aynı yıldız iki bölmede olmaz); genel örnekler kimliğe göre.
 uret.py'nin "genel soru + alakasız kart" örneklerinde kullandığı sorular kartsız veriden çıkarılır (tekrar olmasın).
 
@@ -53,6 +56,10 @@ def main():
     ap.add_argument("--kart", required=True, help="uret.py çıktısı")
     ap.add_argument("--temel", nargs="*", default=[], help="kartsız sohbet dosyaları")
     ap.add_argument("--qwen", help="draugr/qwen_buyuk klasörü (temiz Qwen soru-cevapları kartsız veri olarak)")
+    ap.add_argument("--sohbet", help="draugr/sohbet_v2 klasörü (eski kartlı sohbetler)")
+    ap.add_argument("--sohbet-sayi", type=int, default=0, help="eski sohbetlerden kaç tane (toplam, üç bölmeye %%90/5/5)")
+    ap.add_argument("--sohbet-dil", default="tr", choices=("tr", "en", "ikisi"))
+    ap.add_argument("--sohbet-atla", nargs="*", default=["anlat"], help="atılacak tur konuları")
     ap.add_argument("--oran", type=float, default=0.15, help="kart örneklerinin toplamdaki payı (0,10-0,20 önerilir)")
     ap.add_argument("--cikti", required=True)
     ap.add_argument("--tohum", type=int, default=11)
@@ -86,6 +93,22 @@ def main():
     for o in temel:
         bolmeler[bolme("temel:" + o["id"])].append(o)
 
+    if a.sohbet and a.sohbet_sayi:
+        for ad, pay in (("train", 0.90), ("val", 0.05), ("test", 0.05)):
+            aday = []
+            for satir in ac(os.path.join(a.sohbet, f"{ad}.jsonl.gz")):
+                d = json.loads(satir)
+                if a.sohbet_dil != "ikisi" and d["dil"] != a.sohbet_dil:
+                    continue
+                mesaj = [m for m in d["mesajlar"] if m.get("konu") not in a.sohbet_atla]
+                if not mesaj:
+                    continue
+                aday.append({"id": "eski:" + d["id"] + ":" + d["dil"], "dil": d["dil"], "tur": "eski_" + d["tur"],
+                             "durum": "eski_kartli", "kart": d["kart"], "mesajlar": mesaj,
+                             "metin": f"<|kart|>{d['kart']}\n" + "\n".join(f"{SORU}{m['soru']}\n{CEVAP_I}{m['cevap']}{SON}" for m in mesaj)})
+            r.shuffle(aday)
+            bolmeler[ad] += aday[:round(a.sohbet_sayi * pay)]
+
     os.makedirs(a.cikti, exist_ok=True)
     ozet = {"oran_hedef": a.oran, "kart_ornek": len(kart), "kartsiz_ornek": len(temel)}
     for ad, liste in bolmeler.items():
@@ -94,7 +117,10 @@ def main():
             for o in liste:
                 f.write(json.dumps(o, ensure_ascii=False) + "\n")
         n_kart = sum(o["tur"] == "kart_kullan" for o in liste)
+        n_kartli = sum(bool(o["kart"]) for o in liste)
         ozet[ad] = {"toplam": len(liste), "kart": n_kart, "kart_pay": round(n_kart / max(1, len(liste)), 3),
+                    "kartli_pay": round(n_kartli / max(1, len(liste)), 3),
+                    "tr_pay": round(sum(o["dil"] == "tr" for o in liste) / max(1, len(liste)), 3),
                     "durum": dict(Counter(o["durum"] for o in liste)), "dil": dict(Counter(o["dil"] for o in liste))}
     json.dump(ozet, open(os.path.join(a.cikti, "ozet.json"), "w"), ensure_ascii=False, indent=1)
     print(json.dumps(ozet, ensure_ascii=False, indent=1))
