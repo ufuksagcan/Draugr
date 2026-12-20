@@ -45,7 +45,8 @@ def _sohbet(satirlar):
     for line in satirlar:
         r = json.loads(line)
         bas.append(len(toks))
-        parcalar = [(f"{KART}{r['kart']}\n", 0)]
+        # Kartsız sohbette (kart None) kart satırı yazılmaz; model doğrudan soruyla başlar.
+        parcalar = [(f"{KART}{r['kart']}\n", 0)] if r.get("kart") else []
         for m in r["mesajlar"]:
             parcalar += [(f"{SORU}{m['soru']}\n{CEVAP}", 0), (f"{m['cevap']}{SON}", 1), ("\n", 0)]
         for metin, ogren in parcalar:
