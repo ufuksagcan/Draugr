@@ -191,10 +191,13 @@ def kart_yap(r, katman):
     return {"id": f"gaia:{r['source_id']}", "katman": katman, "kaynak": "gaia_dr3", "kart": k}
 
 
-def gaia_cek(hedef, tohum):
+def gaia_cek(hedef, tohum, katmanlar=None):
+    """katmanlar verilirse yalnızca onlar çekilir; hedef yine toplam sayıdır (paralel çalıştırmak için)."""
     rnd = random.Random(tohum)
     kartlar, gorulen = [], set()
     for ad, pay, genislik, gmax, ek in KATMANLAR:
+        if katmanlar and ad not in katmanlar:
+            continue
         istenen = int(round(hedef * pay))
         alinan, bos = 0, 0
         while alinan < istenen and bos < 30:
@@ -251,8 +254,11 @@ def main():
     ap.add_argument("--cikti", required=True)
     ap.add_argument("--tohum", type=int, default=2026)
     ap.add_argument("--yerel", help="Gaia yerine bu cards.jsonl dosyasından seç")
+    ap.add_argument("--katman", nargs="*", help="yalnızca bu katmanlar (genel parlak yakin dev sicak hizli); "
+                    "her katmanı ayrı süreçte çalıştırıp çıktıları birleştirmek çok daha hızlı")
+    ap.add_argument("--pay", type=float, default=1.0, help="katmanın hedefinin bu kadarını çek (bir katmanı birkaç sürece bölmek için)")
     a = ap.parse_args()
-    kartlar = yerel_kartlar(a.yerel, a.sayi, a.tohum) if a.yerel else gaia_cek(a.sayi, a.tohum)
+    kartlar = yerel_kartlar(a.yerel, a.sayi, a.tohum) if a.yerel else gaia_cek(int(a.sayi * a.pay), a.tohum, a.katman)
     with open(a.cikti, "w", encoding="utf-8") as f:
         for k in kartlar:
             f.write(json.dumps(k, ensure_ascii=False) + "\n")
