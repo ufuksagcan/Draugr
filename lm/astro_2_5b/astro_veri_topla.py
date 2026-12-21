@@ -1,0 +1,338 @@
+"""Draugr astronomi ön eğitim verisi, 1. aşama: kaynakları indir, temizle, aday ve negatif örnekleri yaz.
+
+    python lm/astro_2_5b/astro_veri_topla.py --is /kaggle/temp/astro --oran 0.01 \
+        --arxiv_meta /kaggle/input/arxiv/arxiv-metadata-oai-snapshot.json
+
+Kaynaklar (hepsi açık lisanslı; lisans her belgede `lisans` alanında):
+  arxiv_tam   Common Pile arxiv_papers_filtered: yalnızca CC BY / CC BY-SA / CC0 makaleler, LaTeXML+Trafilatura metni.
+              arXiv kataloğundan (Kaggle Cornell-University/arxiv) kategorisinde astro-ph geçenler aday olur.
+  arxiv_ozet  Common Pile arxiv_abstracts_filtered: astro-ph özetleri (özetler CC0). Tam metni alınmış makalenin
+              özeti seçim aşamasında atılır.
+  libretexts, pressbooks, doab
+              Common Pile kitap kaynakları (CC BY / CC BY-SA / CC0). Yalnızca 2000 ve sonrası. Bölüm bazında aday:
+              astronomi terimi yoğun ya da kitabın konu/başlığı astronomi.
+  wiki_en, wiki_tr
+              Vikipedi 20231101 (CC BY-SA 4.0). Terim puanı ≥ 3 olan maddeler aday.
+
+Aday dosyası astronomi olduğu kesin olmayan belgeleri de içerir; asıl karar `astro_ft.py`'deki fastText
+süzgecinindir. Negatifler (astronomi dışı belgeler, astroloji) süzgecin eğitimi için ayrıca örneklenir.
+Her kaynak bitince `durum.json`'a yazılır; aynı komut yeniden çalıştırılınca biten kaynak atlanır.
+"""
+import argparse
+import glob
+import gzip
+import json
+import math
+import os
+import random
+import re
+import sys
+import time
+from multiprocessing import Pool
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import temizlik as T  # noqa: E402
+
+CP = "common-pile"
+VIKI = "20231101"
+NEG_SINIR = {"arxiv_tam": 6000, "arxiv_ozet": 6000, "libretexts": 4000, "pressbooks": 4000, "doab": 3000,
+             "wiki_en": 12000, "wiki_tr": 12000}
+ACIK = ("Creative Commons - Attribution -", "Creative Commons - Attribution Share-Alike",
+        "Creative Commons Zero", "Public Domain", "CC BY", "CC0")
+
+
+def lisans_acik(l):
+    l = l or ""
+    return l.startswith(ACIK) and "NonCommercial" not in l and "No Derivatives" not in l and "NoDerivatives" not in l
+
+
+def yil_bul(s):
+    m = re.findall(r"(19\d\d|20\d\d)", s or "")
+    return int(m[0]) if m else None
+
+
+# ---------------------------------------------------------------- indirme
+
+def hf_dosyalar(repo, onek=""):
+    from huggingface_hub import HfApi
+    return sorted(f for f in HfApi().list_repo_files(repo, repo_type="dataset")
+                  if f.startswith(onek) and (f.endswith(".gz") or f.endswith(".parquet")))
+
+
+def hf_indir(repo, dosya, hedef):
+    from huggingface_hub import hf_hub_download
+    for d in range(5):
+        try:
+            return hf_hub_download(repo, dosya, repo_type="dataset", local_dir=hedef)
+        except Exception as e:  # ağ kopması
+            print(f"  indirme hatası ({e}); {d + 1}. yeniden deneme", flush=True)
+            time.sleep(20 * (d + 1))
+    raise RuntimeError(f"{repo}/{dosya} indirilemedi")
+
+
+def secilecek_dosyalar(dosyalar, oran):
+    """Oran < 1 ise dosyaların ilk ⌈oran·N⌉ tanesi ve onların içinden oran·N/⌈oran·N⌉ belge."""
+    if oran >= 1:
+        return dosyalar, 1.0
+    k = max(1, math.ceil(oran * len(dosyalar)))
+    return dosyalar[:k], min(1.0, oran * len(dosyalar) / k)
+
+
+def jsonl_oku(yol):
+    with gzip.open(yol, "rt", encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if line:
+                yield json.loads(line)
+
+
+# ---------------------------------------------------------------- yazıcı
+
+class Yazici:
+    def __init__(self, is_k, kaynak):
+        os.makedirs(os.path.join(is_k, "aday"), exist_ok=True)
+        os.makedirs(os.path.join(is_k, "neg"), exist_ok=True)
+        self.ad = os.path.join(is_k, "aday", kaynak + ".jsonl.gz")
+        self.ng = os.path.join(is_k, "neg", kaynak + ".jsonl.gz")
+        self.fa = gzip.open(self.ad + ".tmp", "wt", encoding="utf-8")
+        self.fn = gzip.open(self.ng + ".tmp", "wt", encoding="utf-8")
+        self.say = {"okunan": 0, "aday": 0, "neg": 0, "aday_karakter": 0, "elenen": {}}
+
+    def aday(self, r):
+        self.fa.write(json.dumps(r, ensure_ascii=False) + "\n")
+        self.say["aday"] += 1
+        self.say["aday_karakter"] += len(r["text"])
+
+    def neg(self, r):
+        self.fn.write(json.dumps(r, ensure_ascii=False) + "\n")
+        self.say["neg"] += 1
+
+    def ele(self, neden):
+        self.say["elenen"][neden] = self.say["elenen"].get(neden, 0) + 1
+
+    def kapat(self):
+        self.fa.close()
+        self.fn.close()
+        os.replace(self.ad + ".tmp", self.ad)
+        os.replace(self.ng + ".tmp", self.ng)
+        return self.say
+
+
+# ---------------------------------------------------------------- işçi
+
+def _isle(is_):
+    """(tur, kayit, kaynak, dil) → (tur, kayit|None, neden). tur: 'aday' | 'neg'."""
+    tur, r, kaynak, dil = is_
+    t, neden = T.temizle(r["text"], kaynak, dil)
+    if t is None:
+        # astroloji metni negatif olarak değerli: temizlenmeden kısaltılıp saklanır
+        if neden == "astroloji" and tur == "neg":
+            r["text"] = r["text"][:20000]
+            r["etiket"] = "astroloji"
+            return tur, r, ""
+        return tur, None, neden
+    r["text"] = t
+    if tur == "aday":
+        r["puan"] = T.astro_puani(t, dil)
+    return tur, r, ""
+
+
+def calistir(isler, yazici, cekirdek):
+    with Pool(cekirdek, initializer=T.lid_yukle) as pool:
+        for tur, r, neden in pool.imap_unordered(_isle, isler, chunksize=8):
+            if r is None:
+                yazici.ele(f"{tur}:{neden}")
+            elif tur == "aday":
+                yazici.aday(r)
+            else:
+                yazici.neg(r)
+
+
+# ---------------------------------------------------------------- kaynaklar
+
+def astro_kimlikler(meta_yol, is_k):
+    """arXiv kataloğundan astro-ph geçen makaleler: kimlik → (kategoriler, birincil_mi)."""
+    onbellek = os.path.join(is_k, "astro_ph_kimlik.tsv")
+    if not os.path.exists(onbellek):
+        print("arXiv kataloğu okunuyor…", flush=True)
+        with open(meta_yol, encoding="utf-8") as fh, open(onbellek + ".tmp", "w") as fo:
+            for line in fh:
+                r = json.loads(line)
+                c = r["categories"].split()
+                if any(x.startswith("astro-ph") for x in c):
+                    fo.write(f"{r['id']}\t{r['categories']}\t{int(c[0].startswith('astro-ph'))}\n")
+        os.replace(onbellek + ".tmp", onbellek)
+    d = {}
+    for line in open(onbellek):
+        k, c, b = line.rstrip("\n").split("\t")
+        d[k] = (c, b == "1")
+    print(f"astro-ph listesi: {len(d):,} makale", flush=True)
+    return d
+
+
+def arxiv(a, kaynak, astro):
+    repo = f"{CP}/arxiv_papers_filtered" if kaynak == "arxiv_tam" else f"{CP}/arxiv_abstracts_filtered"
+    dosyalar, ic_oran = secilecek_dosyalar(hf_dosyalar(repo), a.oran)
+    y = Yazici(a.is_klasoru, kaynak)
+    rng = random.Random(1)
+    for f in dosyalar:
+        print(f"[{kaynak}] {f} (belge oranı {ic_oran:.3f})", flush=True)
+        yol = hf_indir(repo, f, os.path.join(a.is_klasoru, "_indir"))
+
+        def isler():
+            n_neg = 0
+            for r in jsonl_oku(yol):
+                y.say["okunan"] += 1
+                if not T.ornekte_mi(r["id"], ic_oran):
+                    continue
+                lis = r.get("metadata", {}).get("license", "")
+                if not lisans_acik(lis):
+                    y.ele("lisans")
+                    continue
+                kayit = {"id": r["id"], "kaynak": kaynak, "dil": "en", "lisans": lis,
+                         "url": f"https://arxiv.org/abs/{r['id']}", "yil": yil_bul(r.get("created")),
+                         "text": r["text"]}
+                if r["id"] in astro:
+                    kayit["kategori"], kayit["birincil"] = astro[r["id"]]
+                    yield "aday", kayit, kaynak, "en"
+                elif n_neg < NEG_SINIR[kaynak] / len(dosyalar) and rng.random() < 0.05:
+                    n_neg += 1
+                    yield "neg", kayit, kaynak, "en"
+        calistir(isler(), y, a.cekirdek)
+        os.remove(yol)
+    return y.kapat()
+
+
+KITAP_KONU = re.compile(r"astronom|astrophys|cosmolog|planetary science|space science|solar system", re.I)
+
+
+def kitap(a, kaynak):
+    repo = f"{CP}/{kaynak}_filtered"
+    oran = a.oran if kaynak == "doab" else a.kitap_oran
+    dosyalar, ic_oran = secilecek_dosyalar(hf_dosyalar(repo), oran)
+    y = Yazici(a.is_klasoru, kaynak)
+    rng = random.Random(2)
+    for f in dosyalar:
+        print(f"[{kaynak}] {f} (belge oranı {ic_oran:.3f})", flush=True)
+        yol = hf_indir(repo, f, os.path.join(a.is_klasoru, "_indir"))
+
+        def isler():
+            n_neg = 0
+            for r in jsonl_oku(yol):
+                y.say["okunan"] += 1
+                m = r.get("metadata", {})
+                kitap_id = m.get("book_url") or m.get("book_id") or m.get("url") or r["id"]
+                if not T.ornekte_mi(kitap_id, ic_oran):
+                    continue
+                if not lisans_acik(m.get("license")):
+                    y.ele("lisans")
+                    continue
+                yil = yil_bul(r.get("created"))
+                if yil is None or yil < 2000:
+                    y.ele("yil<2000")
+                    continue
+                t = r["text"]
+                kayit = {"id": r["id"], "kaynak": kaynak, "dil": "en", "lisans": m.get("license"),
+                         "url": m.get("url") or r["id"], "yil": yil, "baslik": m.get("title", ""),
+                         "kitap": str(kitap_id), "text": t}
+                konu = " ".join(str(m.get(k, "")) for k in ("subject", "title", "book_url")) + " " + r["id"]
+                kitap_astro = bool(KITAP_KONU.search(konu))
+                p = T.astro_puani(t, "en")
+                if kitap_astro or p >= 5:
+                    kayit["kitap_astro"] = kitap_astro
+                    yield "aday", kayit, kaynak, "en"
+                elif n_neg < NEG_SINIR[kaynak] / len(dosyalar) and (p <= 2 and rng.random() < 0.1 or
+                                                                    T.astroloji_mi(t, "en")):
+                    n_neg += 1
+                    yield "neg", kayit, kaynak, "en"
+        calistir(isler(), y, a.cekirdek)
+        os.remove(yol)
+    return y.kapat()
+
+
+def wiki(a, dil):
+    import pyarrow.parquet as pq
+    kaynak = f"wiki_{dil}"
+    repo = "wikimedia/wikipedia"
+    dosyalar, ic_oran = secilecek_dosyalar(hf_dosyalar(repo, f"{VIKI}.{dil}/"),
+                                           a.oran if dil == "en" else a.wiki_tr_oran)
+    y = Yazici(a.is_klasoru, kaynak)
+    rng = random.Random(3)
+    lis = "CC BY-SA 4.0 (Vikipedi)"
+    for f in dosyalar:
+        print(f"[{kaynak}] {f} (belge oranı {ic_oran:.3f})", flush=True)
+        yol = hf_indir(repo, f, os.path.join(a.is_klasoru, "_indir"))
+
+        def isler():
+            n_neg = 0
+            pf = pq.ParquetFile(yol)
+            for rg in range(pf.num_row_groups):
+                tab = pf.read_row_group(rg, columns=["id", "url", "title", "text"]).to_pylist()
+                for r in tab:
+                    y.say["okunan"] += 1
+                    if not T.ornekte_mi(r["id"], ic_oran):
+                        continue
+                    baslik, t = r["title"], r["text"]
+                    if len(t) < 500 or re.search(r"anlam ayrımı|disambiguation", baslik, re.I):
+                        continue
+                    kayit = {"id": f"{dil}:{r['id']}", "kaynak": kaynak, "dil": dil, "lisans": lis,
+                             "url": r["url"], "baslik": baslik, "text": f"{baslik}\n\n{t}"}
+                    p = T.astro_puani(baslik + "\n" + t, dil)
+                    if p >= 3:
+                        yield "aday", kayit, kaynak, dil
+                    elif T.astroloji_mi(t, dil):
+                        yield "neg", kayit, kaynak, dil
+                    elif n_neg < NEG_SINIR[kaynak] / len(dosyalar) and rng.random() < 0.08:
+                        n_neg += 1
+                        kayit["etiket"] = "zor" if p >= 1 else "genel"
+                        yield "neg", kayit, kaynak, dil
+        calistir(isler(), y, a.cekirdek)
+        os.remove(yol)
+    return y.kapat()
+
+
+# ---------------------------------------------------------------- ana
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--is", dest="is_klasoru", required=True)
+    ap.add_argument("--oran", type=float, default=1.0, help="arXiv, DOAB ve İngilizce Vikipedi'nin işlenecek payı")
+    ap.add_argument("--kitap_oran", type=float, default=1.0, help="LibreTexts ve Pressbooks payı (küçükler)")
+    ap.add_argument("--wiki_tr_oran", type=float, default=1.0, help="Türkçe Vikipedi payı (küçük)")
+    ap.add_argument("--arxiv_meta", help="arxiv-metadata-oai-snapshot.json (Kaggle: Cornell-University/arxiv)")
+    ap.add_argument("--kaynaklar", default="arxiv_tam,arxiv_ozet,libretexts,pressbooks,doab,wiki_en,wiki_tr")
+    ap.add_argument("--cekirdek", type=int, default=os.cpu_count())
+    a = ap.parse_args()
+    os.makedirs(a.is_klasoru, exist_ok=True)
+    T.lid_yukle()
+    durum_yol = os.path.join(a.is_klasoru, "durum.json")
+    durum = json.load(open(durum_yol)) if os.path.exists(durum_yol) else {}
+    astro = None
+    for k in a.kaynaklar.split(","):
+        if k in durum:
+            print(f"[{k}] daha önce bitti, atlandı", flush=True)
+            continue
+        t0 = time.time()
+        if k.startswith("arxiv"):
+            if astro is None:
+                meta = a.arxiv_meta or next(iter(glob.glob("/kaggle/input/**/arxiv-metadata-oai-snapshot.json",
+                                                           recursive=True)), None)
+                astro = astro_kimlikler(meta, a.is_klasoru)
+            s = arxiv(a, k, astro)
+        elif k in ("libretexts", "pressbooks", "doab"):
+            s = kitap(a, k)
+        elif k.startswith("wiki_"):
+            s = wiki(a, k.split("_")[1])
+        else:
+            raise SystemExit(f"bilinmeyen kaynak {k}")
+        s["sure_sn"] = round(time.time() - t0)
+        durum[k] = s
+        json.dump(durum, open(durum_yol, "w"), ensure_ascii=False, indent=1)
+        print(f"[{k}] bitti: {json.dumps(s, ensure_ascii=False)}", flush=True)
+    for k, s in durum.items():
+        print(f"{k:12s} okunan {s['okunan']:>9,}  aday {s['aday']:>7,}  neg {s['neg']:>6,}  "
+              f"aday karakter {s['aday_karakter'] / 1e6:8.1f} M", flush=True)
+
+
+if __name__ == "__main__":
+    main()
