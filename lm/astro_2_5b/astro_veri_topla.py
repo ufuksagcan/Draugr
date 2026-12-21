@@ -404,13 +404,21 @@ def ccorpus(a):
     if a.oran < 1:                       # dilimin içinden eşit aralıklı dosyalar
         adim = max(1, round(1 / a.oran))
         dilim = dilim[::adim]
+    dilim = dilim[a.cc_atla:]
+    bitis = time.time() + a.cc_sure_dk * 60 if a.cc_sure_dk else None
     print(f"[ccorpus] {len(tum):,} dosyanın {len(dilim):,} tanesi işlenecek (dilim {a.cc_dilim}, oran {a.oran})",
           flush=True)
     y = {"en": Yazici(a.is_klasoru, "ccorpus"), "tr": Yazici(a.is_klasoru, "ccorpus_tr")}
     rng = random.Random(5)
     neg_sinir = {"en": 8000, "tr": 4000}
     n_neg = Counter()
+    islenen = 0
     for i, f in enumerate(dilim):
+        if bitis and time.time() > bitis:
+            print(f"[ccorpus] süre doldu: {islenen} dosya işlendi; kalan için --cc_atla {a.cc_atla + islenen}",
+                  flush=True)
+            break
+        islenen += 1
         t0 = time.time()
         yol = hf_indir(CC_REPO, f, os.path.join(a.is_klasoru, "_indir"))
         try:
@@ -462,7 +470,7 @@ def ccorpus(a):
             print(f"  [{i + 1}/{len(dilim)}] {f}: {time.time() - t0:.0f} sn · EN aday {y['en'].say['aday']:,} "
                   f"({y['en'].say['aday_karakter'] / 1e6:.0f} M kr) · TR aday {y['tr'].say['aday']:,}", flush=True)
     s_en, s_tr = y["en"].kapat(), y["tr"].kapat()
-    return {"en": s_en, "tr": s_tr, "okunan": s_en["okunan"] + s_tr["okunan"], "aday": s_en["aday"] + s_tr["aday"],
+    return {"dosya": islenen, "dosya_toplam": len(dilim), "cc_atla": a.cc_atla, "en": s_en, "tr": s_tr, "okunan": s_en["okunan"] + s_tr["okunan"], "aday": s_en["aday"] + s_tr["aday"],
             "neg": s_en["neg"] + s_tr["neg"], "aday_karakter": s_en["aday_karakter"] + s_tr["aday_karakter"]}
 
 
@@ -479,6 +487,8 @@ def main():
                                            "pes2o,stackexchange,wikimedia,youtube,cccc,news,oercommons")
     ap.add_argument("--cekirdek", type=int, default=os.cpu_count())
     ap.add_argument("--cc_dilim", default="0/1", help="Common Corpus dosya dilimi k/n (paralel çekirdekler için)")
+    ap.add_argument("--cc_atla", type=int, default=0, help="dilimin ilk N dosyasını atla (yarım kalan dilimi sürdürmek)")
+    ap.add_argument("--cc_sure_dk", type=float, default=0, help="Common Corpus için süre sınırı (dk), 0 = sınırsız")
     a = ap.parse_args()
     os.makedirs(a.is_klasoru, exist_ok=True)
     T.lid_yukle()
