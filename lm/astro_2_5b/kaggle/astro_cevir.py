@@ -7,7 +7,12 @@ DAL = "claude/project-thread-my5rxh"
 def run(*a, bekle=True):
     print("$", " ".join(a), flush=True)
     return subprocess.run(list(a), check=True) if bekle else subprocess.Popen(list(a))
-run("pip", "install", "-q", "datasketch", "sentencepiece", "ctranslate2", "sacremoses")
+run("pip", "install", "-q", "datasketch", "sentencepiece", "ctranslate2", "sacremoses", "nvidia-cublas-cu12")
+# CTranslate2 CUDA 12 kitaplıklarını pip'in nvidia paketlerinde arar
+import site
+lib = [d for sp in site.getsitepackages() for d in glob.glob(f"{sp}/nvidia/*/lib")]
+os.environ["LD_LIBRARY_PATH"] = ":".join(lib + [os.environ.get("LD_LIBRARY_PATH", "")])
+print("LD_LIBRARY_PATH +", lib, flush=True)
 try:
     import fasttext  # noqa
 except ImportError:

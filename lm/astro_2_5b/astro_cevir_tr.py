@@ -83,6 +83,8 @@ class Cevirmen:
                 ctranslate2.converters.TransformersConverter(MODEL).convert(yol, quantization="int8_float16",
                                                                              force=True)
             self.ct2 = ctranslate2.Translator(yol, device="cuda", device_index=gpu, compute_type="int8_float16")
+            deneme = self.tok.convert_ids_to_tokens(self.tok.encode("The star is bright."))
+            self.ct2.translate_batch([deneme], beam_size=1)      # CUDA kitaplıkları yüklenebiliyor mu?
             print(f"CTranslate2 (GPU {gpu}) hazır", flush=True)
         except Exception as e:
             import torch
