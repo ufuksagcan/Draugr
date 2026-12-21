@@ -368,7 +368,8 @@ def genel(a, kaynak):
                 d, _ = T.dil_bul(t[:2000])
                 if d != "en":          # bu alt kümeler neredeyse tamamen İngilizce
                     continue
-                kayit = {"id": f"{kaynak}:{r.get('id')}", "kaynak": kaynak,
+                site = m.get("site", "")
+                kayit = {"id": f"{kaynak}:{site + ':' if site else ''}{r.get('id')}", "kaynak": kaynak,
                          "dil": d, "lisans": lis, "url": url, "yil": yil_bul(str(m.get("year") or r.get("created"))),
                          "baslik": baslik, "text": t}
                 if site:

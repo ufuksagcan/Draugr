@@ -27,15 +27,17 @@ P = f"{D}/lm/astro_2_5b"
 meta = glob.glob("/kaggle/input/**/arxiv-metadata-oai-snapshot.json", recursive=True)
 assert meta, "arXiv kataloğu bulunamadı"
 run(sys.executable, f"{P}/astro_veri_topla.py", "--is", IS, "--oran", str(ORAN), "--arxiv_meta", meta[0])
+W = "/kaggle/working/astro"; os.makedirs(W, exist_ok=True)
+def kopyala():
+    for ad in ("aday", "neg", "puan", "inceleme", "final"):
+        if os.path.exists(f"{IS}/{ad}"):
+            shutil.copytree(f"{IS}/{ad}", f"{W}/{ad}", dirs_exist_ok=True)
+    for f in glob.glob(f"{IS}/*.json") + glob.glob(f"{IS}/*.tsv") + glob.glob(f"{IS}/ft_*.bin"):
+        shutil.copy(f, W)
+kopyala()   # toplama bitti: süzgeç adımları çökerse de adaylar kalsın
 for dil in ("en", "tr"):
     for adim in ("etiket", "egit", "puanla", "incele"):
         run(sys.executable, f"{P}/astro_ft.py", adim, "--is", IS, "--dil", dil)
 run(sys.executable, f"{P}/astro_ft.py", "sec", "--is", IS)
-# Çıktılar (bir sonraki çekirdek ve inceleme için)
-W = "/kaggle/working/astro"; os.makedirs(W, exist_ok=True)
-for ad in ("aday", "neg", "puan", "inceleme", "final"):
-    if os.path.exists(f"{IS}/{ad}"):
-        shutil.copytree(f"{IS}/{ad}", f"{W}/{ad}", dirs_exist_ok=True)
-for f in glob.glob(f"{IS}/*.json") + glob.glob(f"{IS}/*.tsv") + glob.glob(f"{IS}/ft_*.bin"):
-    shutil.copy(f, W)
+kopyala()
 print(open(f"{IS}/rapor.json").read())

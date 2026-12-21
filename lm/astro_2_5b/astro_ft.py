@@ -377,7 +377,7 @@ def sec(a):
                 if lsh.query(mh):
                     s["minhash_kopya"] += 1
                     continue
-                lsh.insert(f"{ad}:{r['id']}", mh)
+                lsh.insert(f"{ad}:{len(tutulan)}:{r['id']}", mh)
                 tutulan.append({"id": r["id"], "kaynak": ad, "dil": dil, "lisans": r.get("lisans"),
                                 "url": r.get("url"), "p_astro": round(p, 3), "text": r["text"]})
             with Pool(os.cpu_count(), initializer=T.sp_yukle) as pool:
