@@ -98,7 +98,12 @@ def kurgu_mu(r, dil):
     t = r["text"]
     bas = t[len(r.get("baslik") or ""):][:350]
     b = r.get("baslik") or ""
-    return r["kaynak"].startswith("wiki_") and bool(KURGU[dil].search(bas + " " + b) or SERI.search(bas + " " + b))
+    if r["kaynak"] == "cccc":      # wiki/oyun sayfaları: ilk 1500 karakter
+        bas = t[:1500]
+    return r["kaynak"].startswith(("wiki_", "cccc")) and bool(KURGU[dil].search(bas + " " + b) or
+                                                             SERI.search(bas + " " + b) or
+                                                             re.search(r"Mario|StrategyWiki|wiki the video game|"
+                                                                       r"Bible Verses|Futurama", bas))
 
 
 # Maddenin ilk cümlesi konuyu söyler: gökbilimci, gözlemevi, teleskop, uzay sondası, gök cismi türü.
@@ -271,6 +276,12 @@ def esikler(is_k):
 
 
 def tut_mu(e, dil, ad, r, p):
+    if ad == "cccc" and kurgu_mu(r, dil):
+        return False
+    return _tut_mu(e, dil, ad, r, p)
+
+
+def _tut_mu(e, dil, ad, r, p):
     """Son karar. Vikipedi'de ilk cümlesi gökbilimci/gök cismi/gözlemevi diyen ve kurgu olmayan madde için eşik
     'giris_esik' (varsayılan 0.3); diğerleri kaynağın eşiği."""
     if liste_mi(r):
@@ -282,6 +293,8 @@ def tut_mu(e, dil, ad, r, p):
 
 def esik_al(e, dil, ad, r=None):
     """Kaynağın eşiği; arXiv'de birincil kategorisi astro-ph olan ve olmayan için ayrı ('arxiv_tam:birincil')."""
+    if r is not None and r.get("site") and f"{ad}:{r['site']}" in e[dil]:
+        return e[dil][f"{ad}:{r['site']}"]
     if r is not None and r.get("kategori"):
         anahtar = f"{ad}:{'birincil' if r.get('birincil') else 'capraz'}"
         if anahtar in e[dil]:
