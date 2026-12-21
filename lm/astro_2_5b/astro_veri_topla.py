@@ -291,6 +291,100 @@ def wiki(a, dil):
     return y.kapat()
 
 
+# ---------------------------------------------------------------- Common Pile'ın diğer açık lisanslı alt kümeleri
+# Hepsi Common Pile'ın "filtered" sürümü: belge başına lisansı denetlenmiş (CC BY, CC BY-SA, CC0, kamu malı).
+# ad: (repo, dosya seçici, ön koşul)
+GENEL = {
+    "pes2o": "peS2o_filtered",            # açık erişimli makaleler (Semantic Scholar, oa_license CC BY/CC0…)
+    "stackexchange": "stackexchange_filtered",  # astronomy / space / physics siteleri (CC BY-SA)
+    "wikimedia": "wikimedia_filtered",    # Wikibooks, Wikiversity, Wikinews (Vikipedi ayrıca alınıyor)
+    "youtube": "youtube_filtered",        # CC BY lisanslı YouTube videolarının dökümleri
+    "cccc": "cccc_filtered",              # Common Crawl'da CC lisans etiketi taşıyan sayfalar
+    "news": "news_filtered",              # CC BY haber siteleri
+    "oercommons": "oercommons_filtered",  # açık ders malzemeleri
+}
+SE_SITE = {"astronomy.stackexchange.com": "hepsi", "space.stackexchange.com": "terim",
+           "physics.stackexchange.com": "terim", "earthscience.stackexchange.com": "terim"}
+# Stack Exchange dosyaları siteye göre sıralı: astronomy 0000'da, physics 0007'de, space 0010'da.
+SE_DOSYA = ["stackexchange-dolma-0000.json.gz", "stackexchange-dolma-0007.json.gz", "stackexchange-dolma-0010.json.gz"]
+WIKIMEDIA_AL = ("wikibooks", "wikiversity", "wikinews")
+
+
+def _meta(r):
+    m = r.get("metadata") or {}
+    if isinstance(m, str):
+        try:
+            import ast
+            m = ast.literal_eval(m)
+        except Exception:
+            m = {}
+    return m
+
+
+def genel(a, kaynak):
+    repo = f"{CP}/{GENEL[kaynak]}"
+    tum = hf_dosyalar(repo)
+    if kaynak == "stackexchange":
+        dosyalar, ic_oran = [f for f in tum if os.path.basename(f) in SE_DOSYA], 1.0
+    elif kaynak in ("news", "oercommons"):
+        dosyalar, ic_oran = tum, 1.0
+    else:
+        dosyalar, ic_oran = secilecek_dosyalar(tum, a.oran)
+    y = Yazici(a.is_klasoru, kaynak)
+    rng = random.Random(4)
+    for f in dosyalar:
+        print(f"[{kaynak}] {f} (belge oranı {ic_oran:.3f})", flush=True)
+        yol = hf_indir(repo, f, os.path.join(a.is_klasoru, "_indir"))
+
+        def isler():
+            n_neg = 0
+            for r in jsonl_oku(yol):
+                y.say["okunan"] += 1
+                m = _meta(r)
+                if not T.ornekte_mi(r.get("id"), ic_oran):
+                    continue
+                t = r.get("text") or ""
+                if len(t) < 500:
+                    continue
+                lis = m.get("license") or m.get("oa_license") or ""
+                if kaynak == "pes2o":
+                    lis = {"CCBY": "CC BY", "CC0": "CC0", "CCBYSA": "CC BY-SA", "PUBLICDOMAIN": "Public Domain"}.get(
+                        lis, lis)
+                elif kaynak == "cccc":
+                    lis = "CC (Common Crawl sayfasının kendi CC etiketi; Common Pile cccc)"
+                if kaynak != "cccc" and not lisans_acik(lis):
+                    y.ele("lisans")
+                    continue
+                url = m.get("url") or m.get("oa_url") or r.get("id")
+                baslik = r.get("title") or ""
+                ana = r.get("source", "")
+                if kaynak == "wikimedia" and not any(w in ana for w in WIKIMEDIA_AL):
+                    continue
+                if kaynak == "youtube":
+                    t = f"{baslik}\n\n{t}"
+                site = m.get("site", "")
+                if kaynak == "stackexchange" and site not in SE_SITE:
+                    continue
+                d, _ = T.dil_bul(t[:2000])
+                if d != "en":          # bu alt kümeler neredeyse tamamen İngilizce
+                    continue
+                kayit = {"id": f"{kaynak}:{r.get('id')}", "kaynak": kaynak,
+                         "dil": d, "lisans": lis, "url": url, "yil": yil_bul(str(m.get("year") or r.get("created"))),
+                         "baslik": baslik, "text": t}
+                if site:
+                    kayit["site"] = site
+                p = T.astro_puani(t, d)
+                aday = p >= 4 or (kaynak == "stackexchange" and SE_SITE.get(site) == "hepsi")
+                if aday:
+                    yield "aday", kayit, kaynak, d
+                elif n_neg < 4000 / len(dosyalar) and (p <= 2 and rng.random() < 0.05 or T.astroloji_mi(t, d)):
+                    n_neg += 1
+                    yield "neg", kayit, kaynak, d
+        calistir(isler(), y, a.cekirdek)
+        os.remove(yol)
+    return y.kapat()
+
+
 # ---------------------------------------------------------------- ana
 
 def main():
@@ -300,7 +394,8 @@ def main():
     ap.add_argument("--kitap_oran", type=float, default=1.0, help="LibreTexts ve Pressbooks payı (küçükler)")
     ap.add_argument("--wiki_tr_oran", type=float, default=1.0, help="Türkçe Vikipedi payı (küçük)")
     ap.add_argument("--arxiv_meta", help="arxiv-metadata-oai-snapshot.json (Kaggle: Cornell-University/arxiv)")
-    ap.add_argument("--kaynaklar", default="arxiv_tam,arxiv_ozet,libretexts,pressbooks,doab,wiki_en,wiki_tr")
+    ap.add_argument("--kaynaklar", default="arxiv_tam,arxiv_ozet,libretexts,pressbooks,doab,wiki_en,wiki_tr,"
+                                           "pes2o,stackexchange,wikimedia,youtube,cccc,news,oercommons")
     ap.add_argument("--cekirdek", type=int, default=os.cpu_count())
     a = ap.parse_args()
     os.makedirs(a.is_klasoru, exist_ok=True)
@@ -321,6 +416,8 @@ def main():
             s = arxiv(a, k, astro)
         elif k in ("libretexts", "pressbooks", "doab"):
             s = kitap(a, k)
+        elif k in GENEL:
+            s = genel(a, k)
         elif k.startswith("wiki_"):
             s = wiki(a, k.split("_")[1])
         else:

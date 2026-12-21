@@ -359,7 +359,7 @@ def dil_payi(metin, dil, parca=1500):
 def temizle(metin, kaynak, dil):
     """Bir belgeyi temizler. (temiz_metin | None, neden)."""
     t = normallestir(metin)
-    if kaynak.startswith("arxiv"):
+    if kaynak.startswith(("arxiv", "pes2o")):
         t = arxiv_bas_kes(t)
     t = kaynakca_kes(t)
     t = latex_sadele(t)

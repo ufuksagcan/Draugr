@@ -27,7 +27,8 @@ import temizlik as T  # noqa: E402
 POZ, NEG = "__label__astro", "__label__diger"
 KELIME = re.compile(r"\w+", re.UNICODE)
 # Tekilleştirmede öncelik: önce gelen kalır.
-ONCELIK = ["libretexts", "pressbooks", "doab", "wiki_en", "wiki_tr", "arxiv_tam", "arxiv_ozet",
+ONCELIK = ["libretexts", "pressbooks", "doab", "oercommons", "wiki_en", "wikimedia", "wiki_tr", "arxiv_tam", "pes2o",
+           "arxiv_ozet", "stackexchange", "news", "youtube", "cccc",
            "ceviri_libretexts", "ceviri_pressbooks", "ceviri_doab", "ceviri_wiki_en"]
 PARCA = 300  # kelime
 
@@ -146,6 +147,8 @@ def poz_mu(r, dil):
         return r.get("puan", 0) >= (6 if dil == "en" else 5)
     if k.startswith("ceviri_"):
         return r.get("kaynak_p", 0) >= 0.9
+    if k == "stackexchange":
+        return r.get("site") == "astronomy.stackexchange.com" and r.get("puan", 0) >= 4
     return False
 
 
