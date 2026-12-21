@@ -201,7 +201,8 @@ KALIP = [re.compile(p, re.I) for p in [
     r"^\s*e-?mail\s*:", r"^\s*https?://\S+\s*$", r"^\s*doi\s*:", r"^\s*isbn", r"^\s*received .* accepted",
     r"^\s*\(?\s*(received|accepted|published)\s*:?\s", r"^\s*preprint", r"licen[cs]e:?\s*cc[- ]by",
     r"^\s*(attributions?|atıf)\s*:?\s*$", r"^\s*\[\s*edit\s*\]", r"^\s*\^", r"^\s*\|.*\|\s*$",
-    r"^[\s*•\-–]+$", r"^\w[\w ,\-]*:\s[^—]{0,60}—.*:\s", r"^[^.]{0,200}( — [^.—]{1,60}){2,}$",
+    r"^[\s*•\-–]+$", r"this content was downloaded from", r"to cite this article", r"view the article online",
+    r"related content", r"recent citations", r"you may also like", r"^\s*open access\s*$", r"^\w[\w ,\-]*:\s[^—]{0,60}—.*:\s", r"^[^.]{0,200}( — [^.—]{1,60}){2,}$",
     r"slugcomment", r"^\s*\(?[A-Z]?\d{1,3}[a-z]?\)\s*$", r"^\s*(where|with|and)\s*,?\s*$",
 ]]
 # Teşekkür / veri kullanım paragrafları (başlıksız gelenler)
@@ -257,6 +258,24 @@ def paragraflari_birlestir(metin):
     return "\n\n".join(out)
 
 
+def pdf_duzelt(metin):
+    """PDF'ten çıkarılmış metin: satır sonu tirelerini birleştir, cümle ortasında kırılan satırları birleştir."""
+    satir = metin.split("\n")
+    dolu = [x for x in satir if x.strip()]
+    if not dolu or sum(len(x) for x in dolu) / len(dolu) > 140:
+        return metin                                   # zaten paragraf düzeninde
+    metin = re.sub(r"(\w)-\n(\w)", r"\1\2", metin)
+    out = []
+    for x in metin.split("\n"):
+        x = x.rstrip()
+        if out and out[-1] and x and not re.search(r"[.!?:;]\s*$", out[-1]) and not x.lstrip().startswith("#") \
+                and (x[:1].islower() or len(out[-1]) > 50):
+            out[-1] = out[-1] + " " + x.strip()
+        else:
+            out.append(x)
+    return "\n".join(out)
+
+
 def normallestir(metin):
     metin = unicodedata.normalize("NFC", metin)
     metin = "".join(c for c in metin if c in "\n\t" or unicodedata.category(c)[0] != "C")
@@ -265,8 +284,33 @@ def normallestir(metin):
 
 # ---------------------------------------------------------------- kalite
 
-def kalite(metin):
-    """Gopher benzeri ölçüler; (geçti_mi, neden)."""
+def cumle_tekrar_sil(metin):
+    """PDF çıkarımında yinelenen başlık/kurum/anahtar sözcük cümlelerini (ilk geçiş kalır) ve sayfa altlıklarını siler."""
+    metin = re.sub(r"\b[A-Z]?\d+, page \d+ of \d+\b", " ", metin)
+    metin = re.sub(r"(?<=\d)\. (?=\d)", ".", metin)                       # "0. 34" → "0.34"
+    metin = re.sub(r"\b((?:[A-Za-z] ){3,}[A-Za-z])\b", lambda m: m.group(1).replace(" ", ""), metin)  # A B S T R A C T
+    gorulen, out = set(), []
+    for p in metin.split("\n\n"):
+        parca = re.split(r"(?<=[.!?])\s+", p)
+        tut = []
+        for c in parca:
+            k = c.strip().lower()
+            if len(k) > 30 and k in gorulen:
+                continue
+            sozcuk = c.split()
+            if sozcuk:                                   # tablo artığı: sayı/sembol ağırlıklı cümle
+                sayisal = sum(1 for w in sozcuk if not re.search(r"[A-Za-zÀ-ÿ]{2,}", w))
+                if len(sozcuk) >= 6 and sayisal / len(sozcuk) > 0.4:
+                    continue
+            gorulen.add(k)
+            tut.append(c)
+        if tut:
+            out.append(" ".join(tut))
+    return "\n\n".join(out)
+
+
+def kalite(metin, pdf=False):
+    """Gopher benzeri ölçüler; (geçti_mi, neden). pdf=True: satır yerine noktalama yoğunluğuna bakılır."""
     if len(metin) < 500:
         return False, "kisa"
     k = metin.split()
@@ -276,7 +320,7 @@ def kalite(metin):
     if not 3 <= ort <= 10:
         return False, "kelime_boyu"
     harf = sum(c.isalpha() for c in metin) / len(metin)
-    if harf < 0.65:
+    if harf < (0.6 if pdf else 0.65):
         return False, "harf_orani"
     satir = [s for s in metin.split("\n") if s.strip()]
     if satir and len(set(satir)) / len(satir) < 0.7:
@@ -287,9 +331,13 @@ def kalite(metin):
         en = Counter(uc).most_common(1)[0][1]
         if en * 3 / len(k) > 0.15 and len(k) > 200:
             return False, "tekrar_3gram"
-    noktalama = sum(1 for s in satir if s.rstrip()[-1:] in ".!?:;\"”)")
-    if len(satir) >= 10 and noktalama / len(satir) < 0.25:
-        return False, "cumle_yok"
+    if pdf:
+        if len(re.findall(r"[.!?](\s|$)", metin)) / len(k) < 0.02:
+            return False, "cumle_yok"
+    else:
+        noktalama = sum(1 for s in satir if s.rstrip()[-1:] in ".!?:;\"”)")
+        if len(satir) >= 10 and noktalama / len(satir) < 0.25:
+            return False, "cumle_yok"
     return True, ""
 
 
@@ -359,7 +407,11 @@ def dil_payi(metin, dil, parca=1500):
 def temizle(metin, kaynak, dil):
     """Bir belgeyi temizler. (temiz_metin | None, neden)."""
     t = normallestir(metin)
+    if kaynak.startswith("pes2o"):
+        t = unicodedata.normalize("NFKC", t)        # ﬁ ﬂ bağ harfleri
     if kaynak.startswith(("arxiv", "pes2o")):
+        t = "\n".join(x for x in t.split("\n") if not kalip_satir_mi(x))   # tablo/sayı satırları birleşmeden
+        t = pdf_duzelt(t)
         t = arxiv_bas_kes(t)
     t = kaynakca_kes(t)
     t = latex_sadele(t)
@@ -368,7 +420,10 @@ def temizle(metin, kaynak, dil):
     t = re.sub(r"(?m)^#{1,6}\s*", "", t)                   # markdown başlık işaretleri
     t = re.sub(r"\*\*([^*]+)\*\*", r"\1", t)
     t = re.sub(r"(?<!\w)_([^_\n]+)_(?!\w)", r"\1", t)
-    ok, neden = kalite(t)
+    pdf = kaynak.startswith("pes2o")
+    if pdf:
+        t = cumle_tekrar_sil(t)
+    ok, neden = kalite(t, pdf=pdf)
     if not ok:
         return None, neden
     if astroloji_mi(t, dil):
@@ -376,7 +431,7 @@ def temizle(metin, kaynak, dil):
     if hukuk_mu(t, dil):
         return None, "hukuk"
     pay = dil_payi(t, dil)
-    if pay < 0.85:
+    if pay < (0.6 if pdf else 0.85):
         return None, "dil"
     return t, ""
 

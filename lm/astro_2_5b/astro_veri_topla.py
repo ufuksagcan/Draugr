@@ -28,6 +28,7 @@ import random
 import re
 import sys
 import time
+from collections import Counter
 from multiprocessing import Pool
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -386,6 +387,85 @@ def genel(a, kaynak):
     return y.kapat()
 
 
+# ---------------------------------------------------------------- Common Corpus (PleIAs) bilim koleksiyonları
+# 10.000 karışık parke dosyası (~4,3 TB). Yalnız açık erişimli bilimsel metin alınır: OpenAlex (CC BY ağırlıklı),
+# arXiv ve Open-Science-Pile; lisans CC BY / CC BY-SA / CC0 / kamu malı; tarih 2000 ve sonrası; İngilizce/Türkçe.
+CC_REPO = "PleIAs/common_corpus"
+CC_KOLEKSIYON = {"OpenAlex", "arXiv", "Open-Science-Pile"}
+CC_LISANS = {"CC-By", "CC-By-SA", "CC0", "Public Domain"}
+CC_DIL = {"English": "en", "Turkish": "tr"}
+
+
+def ccorpus(a):
+    import pyarrow.parquet as pq
+    tum = hf_dosyalar(CC_REPO, "common_corpus_")
+    k, n = map(int, a.cc_dilim.split("/"))
+    dilim = tum[k::n]
+    if a.oran < 1:                       # dilimin içinden eşit aralıklı dosyalar
+        adim = max(1, round(1 / a.oran))
+        dilim = dilim[::adim]
+    print(f"[ccorpus] {len(tum):,} dosyanın {len(dilim):,} tanesi işlenecek (dilim {a.cc_dilim}, oran {a.oran})",
+          flush=True)
+    y = {"en": Yazici(a.is_klasoru, "ccorpus"), "tr": Yazici(a.is_klasoru, "ccorpus_tr")}
+    rng = random.Random(5)
+    neg_sinir = {"en": 8000, "tr": 4000}
+    n_neg = Counter()
+    for i, f in enumerate(dilim):
+        t0 = time.time()
+        yol = hf_indir(CC_REPO, f, os.path.join(a.is_klasoru, "_indir"))
+        try:
+            tab = pq.read_table(yol, columns=["identifier", "collection", "license", "language", "date", "title",
+                                              "text"]).to_pylist()
+        except Exception as e:
+            print(f"  {f} okunamadı: {e}", flush=True)
+            os.remove(yol)
+            continue
+        os.remove(yol)
+
+        def isler():
+            for r in tab:
+                d = CC_DIL.get(r["language"])
+                if d is None or r["collection"] not in CC_KOLEKSIYON:
+                    continue
+                y[d].say["okunan"] += 1
+                if r["license"] not in CC_LISANS:
+                    y[d].ele("lisans")
+                    continue
+                if r["date"] is not None and r["date"] < 2000:
+                    y[d].ele("yil<2000")
+                    continue
+                t = r["text"] or ""
+                if len(t) < 500:
+                    continue
+                kayit = {"id": f"cc:{r['identifier']}", "kaynak": "ccorpus" if d == "en" else "ccorpus_tr",
+                         "dil": d, "lisans": f"{r['license']} (Common Corpus / {r['collection']})",
+                         "url": r["identifier"], "yil": r["date"], "baslik": r.get("title") or "",
+                         "koleksiyon": r["collection"], "text": t}
+                p = T.astro_puani(t, d)
+                if p >= 4:
+                    yield "aday", kayit, "pes2o", d       # makale temizliği (başlık bloğu, kaynakça)
+                elif n_neg[d] < neg_sinir[d] and p <= 2 and rng.random() < 0.01:
+                    n_neg[d] += 1
+                    yield "neg", kayit, "pes2o", d
+
+        with Pool(a.cekirdek, initializer=T.lid_yukle) as pool:
+            for tur, r, neden in pool.imap_unordered(_isle, isler(), chunksize=4):
+                d = None if r is None else r["dil"]
+                if r is None:
+                    y["en"].ele(f"{tur}:{neden}")
+                elif tur == "aday":
+                    y[d].aday(r)
+                else:
+                    y[d].neg(r)
+        del tab
+        if i % 10 == 0:
+            print(f"  [{i + 1}/{len(dilim)}] {f}: {time.time() - t0:.0f} sn · EN aday {y['en'].say['aday']:,} "
+                  f"({y['en'].say['aday_karakter'] / 1e6:.0f} M kr) · TR aday {y['tr'].say['aday']:,}", flush=True)
+    s_en, s_tr = y["en"].kapat(), y["tr"].kapat()
+    return {"en": s_en, "tr": s_tr, "okunan": s_en["okunan"] + s_tr["okunan"], "aday": s_en["aday"] + s_tr["aday"],
+            "neg": s_en["neg"] + s_tr["neg"], "aday_karakter": s_en["aday_karakter"] + s_tr["aday_karakter"]}
+
+
 # ---------------------------------------------------------------- ana
 
 def main():
@@ -398,6 +478,7 @@ def main():
     ap.add_argument("--kaynaklar", default="arxiv_tam,arxiv_ozet,libretexts,pressbooks,doab,wiki_en,wiki_tr,"
                                            "pes2o,stackexchange,wikimedia,youtube,cccc,news,oercommons")
     ap.add_argument("--cekirdek", type=int, default=os.cpu_count())
+    ap.add_argument("--cc_dilim", default="0/1", help="Common Corpus dosya dilimi k/n (paralel çekirdekler için)")
     a = ap.parse_args()
     os.makedirs(a.is_klasoru, exist_ok=True)
     T.lid_yukle()
@@ -417,6 +498,8 @@ def main():
             s = arxiv(a, k, astro)
         elif k in ("libretexts", "pressbooks", "doab"):
             s = kitap(a, k)
+        elif k == "ccorpus":
+            s = ccorpus(a)
         elif k in GENEL:
             s = genel(a, k)
         elif k.startswith("wiki_"):
