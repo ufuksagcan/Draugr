@@ -1,7 +1,11 @@
 # Draugr astronomi ön eğitim verisi · Kaggle 1. çekirdek (CPU): topla → temizle → fastText (EN, TR) → seç.
 # Ayar: ORAN=0.01 deneme (%1); 1.0 tam çalışma. Girdi veri seti: Cornell-University/arxiv (kataloğun kendisi).
 import glob, json, os, shutil, subprocess, sys
-ORAN = float(os.environ.get("ORAN", "0.01"))
+# Bu satırlar her çekirdek için ayrı ayarlanır (tam çalışma kaynaklara bölünür, Kaggle'ın 12 saat sınırı):
+ORAN = 0.01                 # 1.0 = tam çalışma
+KAYNAKLAR = ""              # boş = hepsi; ör. "pes2o" ya da "ccorpus"
+CC_DILIM = "0/1"            # Common Corpus dosya dilimi k/n
+SADECE_TOPLA = False        # True: yalnız aday/neg toplanır; fastText ve seçim birleştirme çekirdeğinde
 DAL = "claude/project-thread-my5rxh"
 def run(*a):
     print("$", " ".join(a), flush=True)
@@ -26,7 +30,9 @@ os.environ["PYTHONUNBUFFERED"] = "1"
 P = f"{D}/lm/astro_2_5b"
 meta = glob.glob("/kaggle/input/**/arxiv-metadata-oai-snapshot.json", recursive=True)
 assert meta, "arXiv kataloğu bulunamadı"
-run(sys.executable, f"{P}/astro_veri_topla.py", "--is", IS, "--oran", str(ORAN), "--arxiv_meta", meta[0])
+ek = ["--kaynaklar", KAYNAKLAR] if KAYNAKLAR else []
+run(sys.executable, f"{P}/astro_veri_topla.py", "--is", IS, "--oran", str(ORAN), "--arxiv_meta", meta[0],
+    "--cc_dilim", CC_DILIM, *ek)
 W = "/kaggle/working/astro"; os.makedirs(W, exist_ok=True)
 def kopyala():
     for ad in ("aday", "neg", "puan", "inceleme", "final"):
@@ -35,6 +41,8 @@ def kopyala():
     for f in glob.glob(f"{IS}/*.json") + glob.glob(f"{IS}/*.tsv") + glob.glob(f"{IS}/ft_*.bin"):
         shutil.copy(f, W)
 kopyala()   # toplama bitti: süzgeç adımları çökerse de adaylar kalsın
+if SADECE_TOPLA:
+    print(open(f"{IS}/durum.json").read()); sys.exit(0)
 for dil in ("en", "tr"):
     for adim in ("etiket", "egit", "puanla", "incele"):
         run(sys.executable, f"{P}/astro_ft.py", adim, "--is", IS, "--dil", dil)
