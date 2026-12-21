@@ -1,1 +1,3 @@
-{"en": {"varsayilan": 0.5}, "tr": {"varsayilan": 0.5}}
+{"en": {"varsayilan": 0.5, "wiki_en": 0.6, "giris_esik": 0.4,
+        "arxiv_tam:birincil": 0.3, "arxiv_tam:capraz": 0.6, "arxiv_ozet:birincil": 0.3, "arxiv_ozet:capraz": 0.6},
+ "tr": {"varsayilan": 0.6, "giris_esik": 0.4}}

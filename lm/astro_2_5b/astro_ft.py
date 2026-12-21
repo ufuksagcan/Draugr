@@ -78,14 +78,72 @@ def duzeltmeler(is_k, dil):
 
 # ---------------------------------------------------------------- 1. etiket
 
+# Astronomi terimi geçen ama konusu kurgu/medya olan sayfalar (bilimkurgu dizisi, film, oyun, albüm…): zor negatif.
+KURGU = {
+    "en": re.compile(r"\b(film|movie|television series|tv series|episode|novel|video game|album|song|comic book|"
+                     r"fictional|science fiction|anime|manga|rock band|rapper|singer|footballer|football club|"
+                     r"racehorse|role-playing game|board game|novella|short story|musical|soundtrack)s?\b", re.I),
+    "tr": re.compile(r"\b(film\b|filmi|filmdir|televizyon dizi|tv dizi|animasyon dizi|bilimkurgu dizi|roman\b|romanı|"
+                     r"video oyun|bilgisayar oyun|oyun serisi|albüm|şarkı|çizgi roman|kurgusal|bilimkurgu|bilim kurgu|"
+                     r"anime|manga|müzik grubu|futbolcu|futbol kulübü|yarış atı|müzikal|öyküsü|senaryo|oyuncu)", re.I),
+}
+
+
+SERI = re.compile(r"Stargate|Yıldız Geçidi|Star Trek|Uzay Yolu|Star Wars|Yıldız Savaşları|Doctor Who|Goa'uld|"
+                  r"Battlestar|Babylon 5|Farscape|Marvel|DC Comics|Warhammer|Dune\b|Transformers", re.I)
+
+
+def kurgu_mu(r, dil):
+    t = r["text"]
+    bas = t[len(r.get("baslik") or ""):][:350]
+    b = r.get("baslik") or ""
+    return r["kaynak"].startswith("wiki_") and bool(KURGU[dil].search(bas + " " + b) or SERI.search(bas + " " + b))
+
+
+# Maddenin ilk cümlesi konuyu söyler: gökbilimci, gözlemevi, teleskop, uzay sondası, gök cismi türü.
+GIRIS_POZ = {
+    "en": re.compile(r"\b(astronomers?|astrophysicists?|cosmologists?|planetary scientists?|observatory|telescope|"
+                     r"space probe|spacecraft|space telescope|constellation|galaxy|nebula|star cluster|asteroid|"
+                     r"minor planet|comet|exoplanet|binary star|variable star|supernova|impact crater|moon of|"
+                     r"natural satellite|meteor shower|solar eclipse|lunar eclipse)\b", re.I),
+    "tr": re.compile(r"(gökbilimci|astronom|astrofizikçi|kozmolog|gezegen bilimci|gözlemevi|teleskop|uzay sondası|"
+                     r"uzay aracı|takımyıldız|gökada|galaksi|bulutsu|yıldız kümesi|asteroit|küçük gezegen|"
+                     r"kuyruklu yıldız|ötegezegen|çift yıldız|değişen yıldız|süpernova|çarpma krateri|doğal uydu|"
+                     r"meteor yağmuru|güneş tutulması|ay tutulması)", re.I),
+}
+
+
+AYLAR = ("Ocak|Şubat|Mart|Nisan|Mayıs|Haziran|Temmuz|Ağustos|Eylül|Ekim|Kasım|Aralık|January|February|March|April|"
+         "May|June|July|August|September|October|November|December")
+TARIH_BASLIK = re.compile(rf"^(\d{{1,2}} ({AYLAR})|({AYLAR}) \d{{1,2}}|\d{{1,4}}( BC| AD| MÖ)?|\d{{1,4}}'?(ler|lar|s))$")
+ANLAM = re.compile(r"may (also )?refer to|şunlara? (atıfta bulunabilir|karşılık gelebilir)|anlamlarına gelebilir|"
+                   r"şunları ifade eder|anlam ayrımı|disambiguation", re.I)
+
+
+def liste_mi(r):
+    """Tarih/yıl sayfaları ve anlam ayrımı sayfaları: gök olayları geçse de konu astronomi değil."""
+    if not r["kaynak"].startswith("wiki_"):
+        return False
+    return bool(TARIH_BASLIK.match((r.get("baslik") or "").strip()) or ANLAM.search(r["text"][:600]))
+
+
+def giris(r):
+    t = r["text"][len(r.get("baslik") or ""):].lstrip()
+    return t[:300]
+
+
 def poz_mu(r, dil):
     k = r["kaynak"]
+    if kurgu_mu(r, dil) or T.astroloji_mi(r["text"], dil) or liste_mi(r):
+        return False
+    if k.startswith("wiki_") and GIRIS_POZ[dil].search(giris(r)):
+        return True
     if k in ("arxiv_tam", "arxiv_ozet"):
         return r.get("birincil", False)
     if k in ("libretexts", "pressbooks", "doab"):
         return r.get("kitap_astro", False) and r.get("puan", 0) >= 4
     if k.startswith("wiki_"):
-        return r.get("puan", 0) >= (8 if dil == "en" else 6)
+        return r.get("puan", 0) >= (6 if dil == "en" else 5)
     if k.startswith("ceviri_"):
         return r.get("kaynak_p", 0) >= 0.9
     return False
@@ -102,6 +160,10 @@ def etiket(a):
                 poz[ad].append(r["text"])
             elif e == "diger":
                 neg["duzeltme"].append(r["text"])
+            elif kurgu_mu(r, a.dil):
+                neg[f"{ad}:kurgu"].append(r["text"])
+            elif liste_mi(r):
+                neg[f"{ad}:liste"].append(r["text"])
     for ad, yol in dosyalar(a.is_klasoru, "neg", a.dil):
         for r in oku(yol):
             e = duz.get(r["id"])
@@ -111,7 +173,9 @@ def etiket(a):
     for grup, etk in ((poz, POZ), (neg, NEG)):
         for ad, metinler in grup.items():
             rng.shuffle(metinler)
-            sinir = a.kaynak_basina * (3 if ad in ("duzeltme",) or ad.endswith(":astroloji") else 1)
+            sinir = a.kaynak_basina if etk == POZ else a.neg_basina
+            if ad == "duzeltme" or ad.endswith((":astroloji", ":kurgu", ":zor", ":liste")):
+                sinir = 3 * a.kaynak_basina
             metinler = metinler[:sinir]
             print(f"  {etk[9:]:6s} {ad:28s} {len(metinler):6,} belge", flush=True)
             for t in metinler:
@@ -203,7 +267,22 @@ def esikler(is_k):
     return e
 
 
-def esik_al(e, dil, ad):
+def tut_mu(e, dil, ad, r, p):
+    """Son karar. Vikipedi'de ilk cümlesi gökbilimci/gök cismi/gözlemevi diyen ve kurgu olmayan madde için eşik
+    'giris_esik' (varsayılan 0.3); diğerleri kaynağın eşiği."""
+    if liste_mi(r):
+        return False
+    if ad.startswith("wiki_") and not kurgu_mu(r, dil) and GIRIS_POZ[dil].search(giris(r)):
+        return p >= e[dil].get("giris_esik", 0.4)
+    return p >= esik_al(e, dil, ad, r)
+
+
+def esik_al(e, dil, ad, r=None):
+    """Kaynağın eşiği; arXiv'de birincil kategorisi astro-ph olan ve olmayan için ayrı ('arxiv_tam:birincil')."""
+    if r is not None and r.get("kategori"):
+        anahtar = f"{ad}:{'birincil' if r.get('birincil') else 'capraz'}"
+        if anahtar in e[dil]:
+            return e[dil][anahtar]
     return e[dil].get(ad, e[dil]["varsayilan"])
 
 
@@ -227,8 +306,8 @@ def incele(a):
         ps = puanlar(a.is_klasoru, ad)
         es = esik_al(e, a.dil, ad)
         kayit = [(r, ps.get(r["id"], 0.0)) for r in oku(yol)]
-        tut = [x for x in kayit if x[1] >= es]
-        at = [x for x in kayit if x[1] < es]
+        tut = [x for x in kayit if tut_mu(e, a.dil, ad, x[0], x[1])]
+        at = [x for x in kayit if not tut_mu(e, a.dil, ad, x[0], x[1])]
         yakin_ust = sorted(tut, key=lambda x: x[1])[: a.n]
         yakin_alt = sorted(at, key=lambda x: -x[1])[: a.n]
         hist = Counter(min(9, int(p * 10)) for _, p in kayit)
@@ -277,8 +356,11 @@ def sec(a):
                 if p is None:
                     s["puansiz"] += 1
                     continue
-                if p < es:
+                if not tut_mu(e, dil, ad, r, p):
                     s["ft_alti"] += 1
+                    continue
+                if T.astroloji_mi(r["text"], dil):
+                    s["astroloji"] += 1
                     continue
                 if ad == "arxiv_ozet" and r["id"] in tam_kimlik:
                     s["tam_metni_var"] += 1
@@ -319,7 +401,8 @@ def main():
     ap.add_argument("adim", choices=["etiket", "egit", "puanla", "incele", "sec"])
     ap.add_argument("--is", dest="is_klasoru", required=True)
     ap.add_argument("--dil", default="en")
-    ap.add_argument("--kaynak_basina", type=int, default=5000)
+    ap.add_argument("--kaynak_basina", type=int, default=5000, help="kaynak başına en çok pozitif belge")
+    ap.add_argument("--neg_basina", type=int, default=2500, help="kaynak/etiket başına en çok negatif belge")
     ap.add_argument("--tur", type=int, default=10)
     ap.add_argument("--n", type=int, default=10, help="incele: grup başına örnek")
     ap.add_argument("--tohum", type=int, default=0)

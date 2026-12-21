@@ -25,10 +25,17 @@ for f in glob.glob(f"{D}/lm/astro_2_5b/ayar/*"):
 os.environ["DRAUGR_SP"] = f"{D}/model/draugr_sp.model"
 os.environ["PYTHONUNBUFFERED"] = "1"
 P = f"{D}/lm/astro_2_5b"
+# İnceleme döngüsünde güncellenen kurallar/etiketlerle EN ve TR süzgeçlerini yeniden eğit, seçimi yenile
+for dil in ("en", "tr"):
+    for adim in ("etiket", "egit", "puanla"):
+        run(sys.executable, f"{P}/astro_ft.py", adim, "--is", IS, "--dil", dil)
+    run(sys.executable, f"{P}/astro_ft.py", "incele", "--is", IS, "--dil", dil, "--etiket", "son")
+run(sys.executable, f"{P}/astro_ft.py", "sec", "--is", IS)
 # Modeli bir kez CTranslate2'ye çevir (iki süreç aynı anda çevirmesin)
 run(sys.executable, "-c", f"import sys; sys.path.insert(0,'{P}'); import astro_cevir_tr as C; C.Cevirmen(0,'{IS}')")
 ps = [run(sys.executable, f"{P}/astro_cevir_tr.py", "--is", IS, "--gpu", str(g), "--parca", f"{g}/2",
-          "--hedef_token", str(HEDEF), "--sure_dk", SURE, bekle=False) for g in (0, 1)]
+          "--hedef_token", str(HEDEF), "--sure_dk", SURE, "--kaynaklar", "libretexts,pressbooks,doab,wiki_en,arxiv_ozet",
+          bekle=False) for g in (0, 1)]
 for p in ps:
     assert p.wait() == 0
 # Parçaları birleştir
@@ -46,6 +53,6 @@ W = "/kaggle/working/astro"; os.makedirs(W, exist_ok=True)
 for ad in ("ceviri", "puan", "inceleme", "final"):
     if os.path.exists(f"{IS}/{ad}"):
         shutil.copytree(f"{IS}/{ad}", f"{W}/{ad}", dirs_exist_ok=True)
-for f in glob.glob(f"{IS}/*.json") + glob.glob(f"{IS}/ft_tr.bin"):
+for f in glob.glob(f"{IS}/*.json") + glob.glob(f"{IS}/ft_*.bin") + glob.glob(f"{IS}/*.tsv"):
     shutil.copy(f, W)
 print(open(f"{IS}/rapor.json").read())

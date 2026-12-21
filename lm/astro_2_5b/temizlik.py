@@ -58,7 +58,10 @@ def astro_puani(metin, dil):
 
 
 def astroloji_mi(metin, dil):
-    return terim_sayisi(ASTROLOJI_RE[dil], metin, bas=20000) >= 2
+    """Astroloji / burç metni: iki farklı astroloji terimi ya da başlıkta/ilk cümlede astroloji."""
+    bas = metin[:300]
+    return terim_sayisi(ASTROLOJI_RE[dil], metin, bas=20000) >= 2 or any(p.search(bas) for p in ASTROLOJI_RE[dil][:2]
+                                                                        + ASTROLOJI_RE[dil][2:4])
 
 
 def hukuk_mu(metin, dil):

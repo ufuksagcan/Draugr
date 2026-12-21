@@ -143,7 +143,7 @@ def belge_cevir(cev, r):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--is", dest="is_klasoru", required=True)
-    ap.add_argument("--kaynaklar", default="libretexts,pressbooks,doab,wiki_en")
+    ap.add_argument("--kaynaklar", default="libretexts,pressbooks,doab,wiki_en,arxiv_ozet")
     ap.add_argument("--hedef_token", type=int, default=5_000_000, help="bu süreç için en çok kaynak (EN) token")
     ap.add_argument("--sure_dk", type=float, default=600)
     ap.add_argument("--gpu", type=int, default=0)
