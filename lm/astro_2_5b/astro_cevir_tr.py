@@ -150,8 +150,16 @@ def main():
     ap.add_argument("--sure_dk", type=float, default=600)
     ap.add_argument("--gpu", type=int, default=0)
     ap.add_argument("--parca", default="0/1", help="k/n: belgelerin k. dilimi (iki GPU için 0/2 ve 1/2)")
+    ap.add_argument("--onceki", default="", help="daha önce çevrilmiş belgelerin dosyaları (glob); bunlar atlanır")
     a = ap.parse_args()
     k, n = map(int, a.parca.split("/"))
+    import glob
+    atla = set()
+    for f in glob.glob(a.onceki) if a.onceki else []:
+        for line in gzip.open(f, "rt", encoding="utf-8"):
+            atla.add(json.loads(line)["id"][3:])          # "tr:" önekini at
+    if atla:
+        print(f"{len(atla):,} belge daha önce çevrilmiş, atlanacak", flush=True)
     T.lid_yukle()
     cev = Cevirmen(a.gpu, a.is_klasoru)
     os.makedirs(os.path.join(a.is_klasoru, "ceviri"), exist_ok=True)
@@ -175,6 +183,8 @@ def main():
                 if harcanan >= pay or (time.time() - t0) / 60 > a.sure_dk:
                     break
                 r = json.loads(line)
+                if r["id"] in atla:
+                    continue
                 metin, neden = belge_cevir(cev, r)
                 istat.update(neden)
                 harcanan += r.get("token", 0)
