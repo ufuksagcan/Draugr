@@ -378,6 +378,12 @@ def sec(a):
                 if T.astroloji_mi(r["text"], dil):
                     s["astroloji"] += 1
                     continue
+                if ad.startswith("ccorpus"):
+                    t2 = T.makale_bas_kes(r["text"], r.get("baslik") or "")
+                    if t2 is None or len(t2) < 1000:
+                        s["kunye_kesilemedi"] += 1
+                        continue
+                    r["text"] = t2
                 if ad == "arxiv_ozet" and r["id"] in tam_kimlik:
                     s["tam_metni_var"] += 1
                     continue

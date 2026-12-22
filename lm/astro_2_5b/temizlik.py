@@ -189,6 +189,28 @@ def arxiv_bas_kes(metin):
     return (baslik + "\n\n" if baslik else "") + metin[m.start():]
 
 
+MAKALE_BAS = re.compile(r"(?:^|(?<=\s))(Abstract|ABSTRACT|A\s?B\s?S\s?T\s?R\s?A\s?C\s?T|Summary|SUMMARY|"
+                        r"(?:1|I)\.?\s+(?:Introduction|INTRODUCTION))\b")
+ON_KALIP = re.compile(r"To cite this version:|Citation for published version|HAL Id:|ETH Library|"
+                      r"Full list of author information|\*?Correspondence:", re.I)
+
+
+def makale_bas_kes(metin, baslik=""):
+    """PDF'ten çıkmış makalede (Common Corpus) özet/giriş başlığından önceki künye, yazar ve kurum bloğunu atar.
+    Başlık kayıttan bilindiğinden başa eklenir."""
+    sinir = min(5000, len(metin) // 5)
+    m = MAKALE_BAS.search(metin[:sinir])
+    if m and m.start() > 0:
+        metin = metin[m.start():]
+    elif ON_KALIP.search(metin[:300]):
+        return None                       # künye var ama özet bulunamadı: güvenle kesilemez
+    satirlar = [s for s in metin.split("\n") if not ON_KALIP.search(s[:200])]
+    metin = "\n".join(satirlar).strip()
+    if baslik and not metin.startswith(baslik[:40]):
+        metin = baslik.strip() + "\n\n" + metin
+    return metin
+
+
 # ---------------------------------------------------------------- satır düzeyi kalıp temizliği
 
 KALIP = [re.compile(p, re.I) for p in [
