@@ -346,6 +346,10 @@ def _say(metin):
     return T.token_say(metin)
 
 
+def _mh_say(x):
+    return x, T.minhash(x["text"]), T.token_say(x["text"])
+
+
 def sec(a):
     from datasketch import MinHashLSH
     from multiprocessing import Pool
@@ -365,53 +369,58 @@ def sec(a):
             ps = puanlar(a.is_klasoru, ad)
             es = esik_al(e, dil, ad)
             s = Counter()
-            tutulan = []
-            for r in oku(yol):
-                s["aday"] += 1
-                p = ps.get(r["id"])
-                if p is None:
-                    s["puansiz"] += 1
-                    continue
-                if not tut_mu(e, dil, ad, r, p):
-                    s["ft_alti"] += 1
-                    continue
-                if T.astroloji_mi(r["text"], dil):
-                    s["astroloji"] += 1
-                    continue
-                if ad.startswith("ccorpus"):
-                    t2 = T.makale_bas_kes(r["text"], r.get("baslik") or "")
-                    if t2 is None or len(t2) < 1000:
-                        s["kunye_kesilemedi"] += 1
+
+            def adaylar():
+                """Ucuz denetimler (eşik, astroloji, künye) burada; MinHash ve token sayımı süreç havuzunda."""
+                for r in oku(yol):
+                    s["aday"] += 1
+                    p = ps.get(r["id"])
+                    if p is None:
+                        s["puansiz"] += 1
                         continue
-                    r["text"] = t2
-                if ad == "arxiv_ozet" and r["id"] in tam_kimlik:
-                    s["tam_metni_var"] += 1
-                    continue
-                h = T.birebir_anahtar(r["text"])
-                if h in gorulen:
-                    s["birebir_kopya"] += 1
-                    continue
-                gorulen.add(h)
-                mh = T.minhash(r["text"])
-                if lsh.query(mh):
-                    s["minhash_kopya"] += 1
-                    continue
-                lsh.insert(f"{ad}:{len(tutulan)}:{r['id']}", mh)
-                tutulan.append({"id": r["id"], "kaynak": ad, "dil": dil, "lisans": r.get("lisans"),
-                                "url": r.get("url"), "p_astro": round(p, 3), "text": r["text"]})
-            with Pool(os.cpu_count(), initializer=T.sp_yukle) as pool:
-                tok = pool.map(_say, [x["text"] for x in tutulan], chunksize=16)
-            with gzip.open(os.path.join(cikti, f"{ad}.jsonl.gz"), "wt", encoding="utf-8") as fo:
-                for x, n in zip(tutulan, tok):
+                    if not tut_mu(e, dil, ad, r, p):
+                        s["ft_alti"] += 1
+                        continue
+                    if T.astroloji_mi(r["text"], dil):
+                        s["astroloji"] += 1
+                        continue
+                    if ad.startswith("ccorpus"):
+                        t2 = T.makale_bas_kes(r["text"], r.get("baslik") or "")
+                        if t2 is None or len(t2) < 1000:
+                            s["kunye_kesilemedi"] += 1
+                            continue
+                        r["text"] = t2
+                    if ad == "arxiv_ozet" and r["id"] in tam_kimlik:
+                        s["tam_metni_var"] += 1
+                        continue
+                    h = T.birebir_anahtar(r["text"])
+                    if h in gorulen:
+                        s["birebir_kopya"] += 1
+                        continue
+                    gorulen.add(h)
+                    yield {"id": r["id"], "kaynak": ad, "dil": dil, "lisans": r.get("lisans"),
+                           "url": r.get("url"), "p_astro": round(p, 3), "text": r["text"]}
+
+            n_tut = 0
+            with Pool(os.cpu_count(), initializer=T.sp_yukle) as pool, \
+                    gzip.open(os.path.join(cikti, f"{ad}.jsonl.gz"), "wt", encoding="utf-8") as fo:
+                for x, mh, n in pool.imap(_mh_say, adaylar(), chunksize=8):
+                    if lsh.query(mh):
+                        s["minhash_kopya"] += 1
+                        continue
+                    lsh.insert(f"{ad}:{n_tut}:{x['id']}", mh)
+                    n_tut += 1
                     x["token"] = n
                     fo.write(json.dumps(x, ensure_ascii=False) + "\n")
-            s.update({"tutulan": len(tutulan), "karakter": sum(len(x["text"]) for x in tutulan),
-                      "kelime": sum(len(x["text"].split()) for x in tutulan), "token_draugr": sum(tok)})
+                    s["karakter"] += len(x["text"])
+                    s["kelime"] += len(x["text"].split())
+                    s["token_draugr"] += n
+            s["tutulan"] = n_tut
             rapor["kaynak"][ad] = {"dil": dil, "esik": es, **s}
             print(f"  [{dil}] {ad:20s} {json.dumps(dict(s), ensure_ascii=False)}", flush=True)
     top = Counter()
     for ad, s in rapor["kaynak"].items():
-        top[s["dil"]] += s["token_draugr"]
+        top[s["dil"]] += s.get("token_draugr", 0)
     rapor["toplam_token"] = dict(top)
     rapor["tr_payi"] = top["tr"] / max(1, top["en"] + top["tr"])
     json.dump(rapor, open(os.path.join(a.is_klasoru, "rapor.json"), "w"), ensure_ascii=False, indent=1)
