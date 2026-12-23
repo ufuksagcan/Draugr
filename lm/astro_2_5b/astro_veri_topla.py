@@ -474,6 +474,138 @@ def ccorpus(a):
             "neg": s_en["neg"] + s_tr["neg"], "aday_karakter": s_en["aday_karakter"] + s_tr["aday_karakter"]}
 
 
+
+# ---------------------------------------------------------------- arXiv PDF (açık lisanslı, Common Pile'da olmayan)
+
+GCS = "https://storage.googleapis.com/arxiv-dataset"
+CC_ARXIV = ("creativecommons.org/licenses/by/", "creativecommons.org/licenses/by-sa/",
+            "creativecommons.org/publicdomain/zero/")
+# Yayımlanmış sürümü CC BY olabilen astronomi dergileri (makale başına Crossref'ten doğrulanır)
+DERGI_DOI = ("10.3847/", "10.1093/mnras", "10.1051/0004-6361", "10.21105/astro", "10.3389/fspas", "10.3390/universe",
+             "10.3390/galaxies", "10.1007/s10509", "10.1007/s11214", "10.1007/s11207", "10.1016/j.icarus",
+             "10.1017/pasa", "10.1093/pasj", "10.1002/asna", "10.1088/1674-4527", "10.1088/1475-7516",
+             "10.1111/maps", "10.1016/j.pss", "10.1016/j.ascom", "10.1007/s41116", "10.1007/s10686",
+             "10.1016/j.newast", "10.1029/20", "10.1007/s11038", "10.1088/1538-3873")
+
+
+def cc_acik_mi(url):
+    u = (url or "").lower()
+    return any(x in u for x in CC_ARXIV)
+
+
+def crossref_lisans(doi):
+    """Yayımlanmış sürümün (vor) ya da kabul edilmiş metnin (am) CC BY/BY-SA/CC0 lisansı varsa URL'sini döndürür."""
+    import requests
+    for deneme in range(4):
+        try:
+            g = requests.get(f"https://api.crossref.org/works/{doi}",
+                             headers={"User-Agent": "draugr-astro-corpus/0.1 (open-license check)"}, timeout=60)
+            if g.status_code == 404:
+                return None
+            if g.status_code == 200:
+                for l in g.json()["message"].get("license", []):
+                    if cc_acik_mi(l.get("URL")) and l.get("content-version") in ("vor", "am", "unspecified", None):
+                        return l["URL"]
+                return None
+        except Exception:
+            pass
+        time.sleep(2 * (deneme + 1))
+    return None
+
+
+def _crossref_isle(x):
+    aid, doi = x
+    return aid, doi, crossref_lisans(doi)
+
+
+def _pdf_isle(r):
+    import requests
+    import fitz
+    aid = r["id"]
+    yymm = aid.split(".")[0]
+    try:
+        j = requests.get("https://storage.googleapis.com/storage/v1/b/arxiv-dataset/o",
+                         params={"prefix": f"arxiv/arxiv/pdf/{yymm}/{aid}v", "fields": "items(name)"}, timeout=60).json()
+        adlar = sorted((x["name"] for x in j.get("items", [])), key=lambda n: int(re.search(r"v(\d+)\.pdf$", n).group(1)))
+        if not adlar:
+            return "aday", None, "pdf_yok"
+        b = requests.get(f"{GCS}/{adlar[-1]}", timeout=120).content
+        with fitz.open(stream=b, filetype="pdf") as doc:
+            if doc.page_count > 120:
+                return "aday", None, "cok_uzun"
+            r["text"] = "\n".join(p.get_text() for p in doc)
+    except Exception as e:
+        return "aday", None, f"pdf_hata:{type(e).__name__}"
+    return _isle(("aday", r, "pes2o", "en"))       # PDF metni: makale temizliği
+
+
+def arxiv_pdf(a):
+    """arXiv'deki astro-ph makaleleri: arXiv lisansı CC BY/BY-SA/CC0 olan ya da yayımlanmış sürümü Crossref'e göre
+    CC BY olan (AAS 2022+, MNRAS 2024+, A&A vb.), Common Pile'da (arxiv_tam) olmayanlar. Metin arXiv'in herkese açık
+    GCS arşivindeki son PDF sürümünden."""
+    from multiprocessing.pool import ThreadPool
+    haric = set()
+    for f in glob.glob(a.arxiv_haric, recursive=True) if a.arxiv_haric else []:
+        for line in gzip.open(f, "rt", encoding="utf-8"):
+            haric.add(json.loads(line)["id"])
+    print(f"[arxiv_pdf] Common Pile'da olan {len(haric):,} makale atlanacak", flush=True)
+    y = Yazici(a.is_klasoru, "arxiv_pdf")
+    lisansli, dergi = [], []
+    with open(a.arxiv_meta, encoding="utf-8") as fh:
+        for line in fh:
+            r = json.loads(line)
+            c = r["categories"].split()
+            if not any(x.startswith("astro-ph") for x in c) or "/" in r["id"]:
+                continue
+            y.say["okunan"] += 1
+            if r["id"] in haric:
+                y.ele("common_pile_var")
+                continue
+            if not T.ornekte_mi(r["id"], a.oran):
+                continue
+            kayit = {"id": r["id"], "kaynak": "arxiv_pdf", "dil": "en", "url": f"https://arxiv.org/abs/{r['id']}",
+                     "yil": int("20" + r["id"][:2]), "baslik": r.get("title", "").replace("\n", " "),
+                     "kategori": r["categories"], "birincil": c[0].startswith("astro-ph")}
+            lis = r.get("license") or ""
+            doi = (r.get("doi") or "").split()[0].lower() if r.get("doi") else ""
+            if cc_acik_mi(lis):
+                kayit["lisans"] = f"{lis} (arXiv)"
+                lisansli.append(kayit)
+            elif doi.startswith(DERGI_DOI) and kayit["yil"] >= 2016:
+                kayit["doi"] = doi
+                dergi.append(kayit)
+            else:
+                y.ele("lisans")
+    print(f"[arxiv_pdf] arXiv lisansı açık {len(lisansli):,}; dergi DOI'si Crossref'te denetlenecek {len(dergi):,}",
+          flush=True)
+    d_by = {k["id"]: k for k in dergi}
+    n_cc = 0
+    with ThreadPool(6) as tp:
+        for aid, doi, lis in tp.imap_unordered(_crossref_isle, [(k["id"], k["doi"]) for k in dergi], chunksize=4):
+            if lis:
+                d_by[aid]["lisans"] = f"{lis} (yayımlanmış sürüm doi:{doi}; metin arXiv sürümünden)"
+                lisansli.append(d_by[aid])
+                n_cc += 1
+            else:
+                y.ele("dergi_lisans_kapali")
+    print(f"[arxiv_pdf] Crossref: {n_cc:,} dergi makalesi CC lisanslı; toplam indirilecek {len(lisansli):,}", flush=True)
+    t0 = time.time()
+    with Pool(a.cekirdek * 2, initializer=T.lid_yukle) as pool:
+        for i, (tur, r, neden) in enumerate(pool.imap_unordered(_pdf_isle, lisansli, chunksize=2)):
+            if r is None:
+                y.ele(neden)
+            else:
+                y.aday(r)
+            if i % 2000 == 0:
+                print(f"  [{i:,}/{len(lisansli):,}] {time.time() - t0:.0f} sn · aday {y.say['aday']:,} "
+                      f"({y.say['aday_karakter'] / 1e6:.0f} M kr)", flush=True)
+            if a.cc_sure_dk and time.time() - t0 > a.cc_sure_dk * 60:
+                print("[arxiv_pdf] süre doldu", flush=True)
+                pool.terminate()
+                break
+    return y.kapat()
+
+
 # ---------------------------------------------------------------- ana
 
 def main():
@@ -487,6 +619,7 @@ def main():
                                            "pes2o,stackexchange,wikimedia,youtube,cccc,news,oercommons")
     ap.add_argument("--cekirdek", type=int, default=os.cpu_count())
     ap.add_argument("--cc_dilim", default="0/1", help="Common Corpus dosya dilimi k/n (paralel çekirdekler için)")
+    ap.add_argument("--arxiv_haric", default="", help="arxiv_pdf: bu dosyalardaki (glob) arXiv kimlikleri atlanır")
     ap.add_argument("--cc_atla", type=int, default=0, help="dilimin ilk N dosyasını atla (yarım kalan dilimi sürdürmek)")
     ap.add_argument("--cc_sure_dk", type=float, default=0, help="Common Corpus için süre sınırı (dk), 0 = sınırsız")
     a = ap.parse_args()
@@ -500,7 +633,7 @@ def main():
             print(f"[{k}] daha önce bitti, atlandı", flush=True)
             continue
         t0 = time.time()
-        if k.startswith("arxiv"):
+        if k in ("arxiv_tam", "arxiv_ozet"):
             if astro is None:
                 meta = a.arxiv_meta or next(iter(glob.glob("/kaggle/input/**/arxiv-metadata-oai-snapshot.json",
                                                            recursive=True)), None)
@@ -508,6 +641,10 @@ def main():
             s = arxiv(a, k, astro)
         elif k in ("libretexts", "pressbooks", "doab"):
             s = kitap(a, k)
+        elif k == "arxiv_pdf":
+            if not a.arxiv_meta:
+                a.arxiv_meta = next(iter(glob.glob("/kaggle/input/**/arxiv-metadata-oai-snapshot.json", recursive=True)))
+            s = arxiv_pdf(a)
         elif k == "ccorpus":
             s = ccorpus(a)
         elif k in GENEL:

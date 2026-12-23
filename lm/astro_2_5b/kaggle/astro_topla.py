@@ -6,13 +6,14 @@ ORAN = 0.01                 # 1.0 = tam çalışma
 KAYNAKLAR = ""              # boş = hepsi; ör. "pes2o" ya da "ccorpus"
 CC_DILIM = "0/1"            # Common Corpus dosya dilimi k/n
 CC_ATLA = 0                 # dilimin ilk N dosyasını atla
+ARXIV_HARIC = "/kaggle/input/**/astro/aday/arxiv_tam.jsonl.gz"   # arxiv_pdf: Common Pile'da olanlar atlanır
 CC_SURE_DK = 600            # Common Corpus süre sınırı (dk); Kaggle 12 saatte keser
 SADECE_TOPLA = False        # True: yalnız aday/neg toplanır; fastText ve seçim birleştirme çekirdeğinde
 DAL = "claude/project-thread-my5rxh"
 def run(*a):
     print("$", " ".join(a), flush=True)
     subprocess.run(list(a), check=True)
-run("pip", "install", "-q", "datasketch", "sentencepiece", "huggingface_hub", "pyarrow")
+run("pip", "install", "-q", "datasketch", "sentencepiece", "huggingface_hub", "pyarrow", "pymupdf")
 try:
     import fasttext  # noqa
 except ImportError:
@@ -34,7 +35,7 @@ meta = glob.glob("/kaggle/input/**/arxiv-metadata-oai-snapshot.json", recursive=
 assert meta, "arXiv kataloğu bulunamadı"
 ek = ["--kaynaklar", KAYNAKLAR] if KAYNAKLAR else []
 run(sys.executable, f"{P}/astro_veri_topla.py", "--is", IS, "--oran", str(ORAN), "--arxiv_meta", meta[0],
-    "--cc_dilim", CC_DILIM, "--cc_atla", str(CC_ATLA), "--cc_sure_dk", str(CC_SURE_DK), *ek)
+    "--cc_dilim", CC_DILIM, "--cc_atla", str(CC_ATLA), "--cc_sure_dk", str(CC_SURE_DK), "--arxiv_haric", ARXIV_HARIC, *ek)
 W = "/kaggle/working/astro"; os.makedirs(W, exist_ok=True)
 def kopyala():
     for ad in ("aday", "neg", "puan", "inceleme", "final"):

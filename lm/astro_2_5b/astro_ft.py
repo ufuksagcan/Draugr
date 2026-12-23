@@ -27,7 +27,7 @@ import temizlik as T  # noqa: E402
 POZ, NEG = "__label__astro", "__label__diger"
 KELIME = re.compile(r"\w+", re.UNICODE)
 # Tekilleştirmede öncelik: önce gelen kalır.
-ONCELIK = ["libretexts", "pressbooks", "doab", "oercommons", "wiki_en", "wikimedia", "wiki_tr", "arxiv_tam", "pes2o",
+ONCELIK = ["libretexts", "pressbooks", "doab", "oercommons", "wiki_en", "wikimedia", "wiki_tr", "arxiv_tam", "arxiv_pdf", "pes2o",
            "arxiv_ozet", "stackexchange", "news", "youtube", "cccc",
            "ceviri_libretexts", "ceviri_pressbooks", "ceviri_doab", "ceviri_wiki_en"]
 PARCA = 300  # kelime
@@ -144,7 +144,7 @@ def poz_mu(r, dil):
         return False
     if k.startswith("wiki_") and GIRIS_POZ[dil].search(giris(r)):
         return True
-    if k in ("arxiv_tam", "arxiv_ozet"):
+    if k in ("arxiv_tam", "arxiv_ozet", "arxiv_pdf"):
         return r.get("birincil", False)
     if k in ("libretexts", "pressbooks", "doab"):
         return r.get("kitap_astro", False) and r.get("puan", 0) >= 4
@@ -358,8 +358,11 @@ def sec(a):
     cikti = os.path.join(a.is_klasoru, "final")
     os.makedirs(cikti, exist_ok=True)
     tam_kimlik = set()
-    for r in oku(os.path.join(a.is_klasoru, "aday", "arxiv_tam.jsonl.gz")):
-        tam_kimlik.add(r["id"])
+    for ad_ in ("arxiv_tam", "arxiv_pdf"):
+        yol_ = os.path.join(a.is_klasoru, "aday", f"{ad_}.jsonl.gz")
+        if os.path.exists(yol_):
+            for r in oku(yol_):
+                tam_kimlik.add(r["id"])
     for dil in ("en", "tr"):
         kaynaklar = dosyalar(a.is_klasoru, "aday", dil) + dosyalar(a.is_klasoru, "ceviri", dil)
         kaynaklar.sort(key=lambda x: ONCELIK.index(x[0]) if x[0] in ONCELIK else 99)
@@ -384,12 +387,12 @@ def sec(a):
                     if T.astroloji_mi(r["text"], dil):
                         s["astroloji"] += 1
                         continue
-                    if ad.startswith("ccorpus"):
+                    if ad.startswith("ccorpus") or ad == "arxiv_pdf":
                         t2 = T.makale_bas_kes(r["text"], r.get("baslik") or "")
                         if t2 is None or len(t2) < 1000:
                             s["kunye_kesilemedi"] += 1
                             continue
-                        r["text"] = t2
+                        r["text"] = T.kaynakca_pencere_sil(t2)
                     if ad == "arxiv_ozet" and r["id"] in tam_kimlik:
                         s["tam_metni_var"] += 1
                         continue

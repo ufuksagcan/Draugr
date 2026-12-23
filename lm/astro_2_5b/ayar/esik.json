@@ -1,6 +1,25 @@
-{"en": {"varsayilan": 0.5, "wiki_en": 0.6, "giris_esik": 0.4,
-        "arxiv_tam:birincil": 0.3, "arxiv_tam:capraz": 0.6, "arxiv_ozet:birincil": 0.3, "arxiv_ozet:capraz": 0.6,
-        "pes2o": 0.6, "cccc": 0.9, "youtube": 0.7, "news": 0.6,
-        "stackexchange:astronomy.stackexchange.com": 0.3, "stackexchange:space.stackexchange.com": 0.5,
-        "stackexchange:physics.stackexchange.com": 0.7, "stackexchange:earthscience.stackexchange.com": 0.7},
- "tr": {"varsayilan": 0.6, "giris_esik": 0.4}}
+{
+ "en": {
+  "varsayilan": 0.5,
+  "wiki_en": 0.6,
+  "giris_esik": 0.4,
+  "arxiv_tam:birincil": 0.3,
+  "arxiv_tam:capraz": 0.6,
+  "arxiv_ozet:birincil": 0.3,
+  "arxiv_ozet:capraz": 0.6,
+  "pes2o": 0.6,
+  "cccc": 0.9,
+  "youtube": 0.7,
+  "news": 0.6,
+  "stackexchange:astronomy.stackexchange.com": 0.3,
+  "stackexchange:space.stackexchange.com": 0.5,
+  "stackexchange:physics.stackexchange.com": 0.7,
+  "stackexchange:earthscience.stackexchange.com": 0.7,
+  "arxiv_pdf:birincil": 0.3,
+  "arxiv_pdf:capraz": 0.6
+ },
+ "tr": {
+  "varsayilan": 0.6,
+  "giris_esik": 0.4
+ }
+}

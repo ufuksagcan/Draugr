@@ -424,6 +424,30 @@ def dil_payi(metin, dil, parca=1500):
     return uyan / max(toplam, 1)
 
 
+YIL = re.compile(r"\b(?:19[5-9]\d|20[0-4]\d)[a-z]?\b")
+BAS = re.compile(r"\b[A-Z][a-zA-Z'’\-]+,? (?:[A-Z]\.? ?-?){1,3}(?=[,( ]|$)|\b[A-Z]\. ?(?:[A-Z]\. ?)*[A-Z][a-z]+")
+SAYI = re.compile(r"^\(?\d+[\),.:;–-]*\d*\)?[,.;:]?$")
+def kaynakca_pencere_sil(metin, pencere=50):
+    """PDF metninde kaynakça girdilerinden oluşan parçaları atar: 50 kelimelik pencerede yıl + yazar adı (Soyad A., A. Soyad)
+    ve çıplak sayı yoğunluğu yüksekse pencere düşer."""
+    out = []
+    for p in metin.split("\n\n"):
+        w = p.split()
+        if len(w) < 12:
+            out.append(p); continue
+        kalan = []
+        for i in range(0, len(w), pencere):
+            parca = w[i:i + pencere]
+            s = " ".join(parca); n = len(parca)
+            y = len(YIL.findall(s)); b = len(BAS.findall(s)); z = sum(1 for x in parca if SAYI.match(x))
+            if n >= 12 and (y / n > 0.04 and (b + y + z) / n > 0.30):
+                continue
+            kalan.append(s)
+        if kalan:
+            out.append(" ".join(kalan))
+    return "\n\n".join(out)
+
+
 # ---------------------------------------------------------------- ana temizlik
 
 def temizle(metin, kaynak, dil):
@@ -445,6 +469,7 @@ def temizle(metin, kaynak, dil):
     pdf = kaynak.startswith("pes2o")
     if pdf:
         t = cumle_tekrar_sil(t)
+        t = kaynakca_pencere_sil(t)
     ok, neden = kalite(t, pdf=pdf)
     if not ok:
         return None, neden
