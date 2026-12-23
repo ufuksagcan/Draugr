@@ -82,10 +82,14 @@ class Cevirmen:
             if not os.path.exists(os.path.join(yol, "model.bin")):
                 ctranslate2.converters.TransformersConverter(MODEL).convert(yol, quantization="int8_float16",
                                                                              force=True)
-            self.ct2 = ctranslate2.Translator(yol, device="cuda", device_index=gpu, compute_type="int8_float16")
+            if gpu < 0:                       # CPU: int8, tüm çekirdekler
+                self.ct2 = ctranslate2.Translator(yol, device="cpu", compute_type="int8",
+                                                  intra_threads=os.cpu_count())
+            else:
+                self.ct2 = ctranslate2.Translator(yol, device="cuda", device_index=gpu, compute_type="int8_float16")
             deneme = self.tok.convert_ids_to_tokens(self.tok.encode("The star is bright."))
             self.ct2.translate_batch([deneme], beam_size=1)      # CUDA kitaplıkları yüklenebiliyor mu?
-            print(f"CTranslate2 (GPU {gpu}) hazır", flush=True)
+            print(f"CTranslate2 ({'CPU' if gpu < 0 else f'GPU {gpu}'}) hazır", flush=True)
         except Exception as e:
             import torch
             from transformers import AutoModelForSeq2SeqLM
@@ -119,7 +123,7 @@ class Cevirmen:
         return out
 
 
-def belge_cevir(cev, r):
+def belge_cevir(cev, r, beam=3):
     paragraflar = [p for p in r["text"].split("\n\n") if p.strip()]
     cumle, yer = [], []
     for pi, p in enumerate(paragraflar):
@@ -128,7 +132,7 @@ def belge_cevir(cev, r):
             yer.append(pi)
     if not cumle:
         return None, Counter({"bos_belge": 1})
-    ceviri = cev.cevir(cumle)
+    ceviri = cev.cevir(cumle, beam=beam)
     neden = Counter()
     yeni = [[] for _ in paragraflar]
     for c, t, pi in zip(cumle, ceviri, yer):
@@ -150,6 +154,7 @@ def main():
     ap.add_argument("--sure_dk", type=float, default=600)
     ap.add_argument("--gpu", type=int, default=0)
     ap.add_argument("--parca", default="0/1", help="k/n: belgelerin k. dilimi (iki GPU için 0/2 ve 1/2)")
+    ap.add_argument("--beam", type=int, default=3)
     ap.add_argument("--onceki", default="", help="daha önce çevrilmiş belgelerin dosyaları (glob); bunlar atlanır")
     a = ap.parse_args()
     k, n = map(int, a.parca.split("/"))
@@ -185,7 +190,7 @@ def main():
                 r = json.loads(line)
                 if r["id"] in atla:
                     continue
-                metin, neden = belge_cevir(cev, r)
+                metin, neden = belge_cevir(cev, r, a.beam)
                 istat.update(neden)
                 harcanan += r.get("token", 0)
                 if metin is None:

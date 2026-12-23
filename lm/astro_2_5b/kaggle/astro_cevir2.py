@@ -5,6 +5,7 @@ import glob, os, shutil, subprocess, sys
 HEDEF = 400_000_000           # GPU başına en çok İngilizce token (süre sınırı önce gelir)
 SURE = "640"                  # dakika
 CEVIR = "wiki_en,wikimedia,arxiv_ozet,ccorpus"
+CPU_PARCA = ""                # ör. "2/5": GPU yerine CPU'da (int8, beam 2) belgelerin 2/5 dilimi; boş = iki GPU
 DAL = "claude/project-thread-my5rxh"
 def run(*a, bekle=True):
     print("$", " ".join(a), flush=True)
@@ -32,17 +33,22 @@ for ad in CEVIR.split(","):
 os.environ["DRAUGR_SP"] = f"{D}/model/draugr_sp.model"
 os.environ["PYTHONUNBUFFERED"] = "1"
 P = f"{D}/lm/astro_2_5b"
-run(sys.executable, "-c", f"import sys; sys.path.insert(0,'{P}'); import astro_cevir_tr as C; C.Cevirmen(0,'{IS}')")
-ps = [run(sys.executable, f"{P}/astro_cevir_tr.py", "--is", IS, "--gpu", str(g), "--parca", f"{g}/2",
+if CPU_PARCA:
+    isler = [("-1", CPU_PARCA, "2")]
+else:
+    run(sys.executable, "-c", f"import sys; sys.path.insert(0,'{P}'); import astro_cevir_tr as C; C.Cevirmen(0,'{IS}')")
+    isler = [(str(g), f"{g}/2", "3") for g in (0, 1)]
+ps = [run(sys.executable, f"{P}/astro_cevir_tr.py", "--is", IS, "--gpu", g, "--parca", parca, "--beam", beam,
           "--hedef_token", str(HEDEF), "--sure_dk", SURE, "--kaynaklar", CEVIR,
-          "--onceki", f"{KOK}/final/ceviri_*.jsonl.gz", bekle=False) for g in (0, 1)]
+          "--onceki", f"{KOK}/final/ceviri_*.jsonl.gz", bekle=False) for g, parca, beam in isler]
 for p in ps:
     assert p.wait() == 0
 W = "/kaggle/working/astro"; os.makedirs(f"{W}/ceviri", exist_ok=True)
-for f in sorted(glob.glob(f"{IS}/ceviri/ceviri_*.0.jsonl.gz")):
-    hedef = f"{W}/ceviri/" + os.path.basename(f).replace(".0.jsonl.gz", ".t2.jsonl.gz")
-    with open(hedef, "wb") as fo:
-        for parca in sorted(glob.glob(f.replace(".0.jsonl.gz", ".*.jsonl.gz"))):
+ek = "c" + CPU_PARCA.split("/")[0] if CPU_PARCA else "t2"
+adlar = {os.path.basename(f).split(".")[0] for f in glob.glob(f"{IS}/ceviri/ceviri_*.jsonl.gz")}
+for ad in sorted(adlar):
+    with open(f"{W}/ceviri/{ad}.{ek}.jsonl.gz", "wb") as fo:
+        for parca in sorted(glob.glob(f"{IS}/ceviri/{ad}.*.jsonl.gz")):
             fo.write(open(parca, "rb").read())
 for f in glob.glob(f"{IS}/ceviri/istatistik.*.json"):
     shutil.copy(f, f"{W}/ceviri/")
