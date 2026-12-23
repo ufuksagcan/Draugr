@@ -16,7 +16,8 @@
   "stackexchange:physics.stackexchange.com": 0.7,
   "stackexchange:earthscience.stackexchange.com": 0.7,
   "arxiv_pdf:birincil": 0.3,
-  "arxiv_pdf:capraz": 0.6
+  "arxiv_pdf:capraz": 0.6,
+  "arxiv_komsu:capraz": 0.7
  },
  "tr": {
   "varsayilan": 0.6,

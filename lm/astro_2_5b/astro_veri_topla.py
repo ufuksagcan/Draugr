@@ -539,7 +539,11 @@ def _pdf_isle(r):
     return _isle(("aday", r, "pes2o", "en"))       # PDF metni: makale temizliği
 
 
-def arxiv_pdf(a):
+KOMSU = ("physics.space-ph", "gr-qc", "hep-ph", "nucl-th", "nucl-ex", "physics.plasm-ph", "physics.pop-ph",
+         "physics.ed-ph", "physics.hist-ph", "physics.ins-det", "physics.geo-ph", "hep-ex")
+
+
+def arxiv_pdf(a, kaynak="arxiv_pdf"):
     """arXiv'deki astro-ph makaleleri: arXiv lisansı CC BY/BY-SA/CC0 olan ya da yayımlanmış sürümü Crossref'e göre
     CC BY olan (AAS 2022+, MNRAS 2024+, A&A vb.), Common Pile'da (arxiv_tam) olmayanlar. Metin arXiv'in herkese açık
     GCS arşivindeki son PDF sürümünden."""
@@ -549,13 +553,18 @@ def arxiv_pdf(a):
         for line in gzip.open(f, "rt", encoding="utf-8"):
             haric.add(json.loads(line)["id"])
     print(f"[arxiv_pdf] Common Pile'da olan {len(haric):,} makale atlanacak", flush=True)
-    y = Yazici(a.is_klasoru, "arxiv_pdf")
+    y = Yazici(a.is_klasoru, kaynak)
+    komsu = kaynak == "arxiv_komsu"     # astro-ph dışı komşu alanlar: özet + başlıkta astronomi geçenler
     lisansli, dergi = [], []
     with open(a.arxiv_meta, encoding="utf-8") as fh:
         for line in fh:
             r = json.loads(line)
             c = r["categories"].split()
-            if not any(x.startswith("astro-ph") for x in c) or "/" in r["id"]:
+            astro_mu = any(x.startswith("astro-ph") for x in c)
+            if "/" in r["id"] or astro_mu == komsu:
+                continue
+            if komsu and (not any(x in c for x in KOMSU) or
+                          T.astro_puani(r.get("title", "") + " " + r.get("abstract", ""), "en") < 2):
                 continue
             y.say["okunan"] += 1
             if r["id"] in haric:
@@ -563,7 +572,7 @@ def arxiv_pdf(a):
                 continue
             if not T.ornekte_mi(r["id"], a.oran):
                 continue
-            kayit = {"id": r["id"], "kaynak": "arxiv_pdf", "dil": "en", "url": f"https://arxiv.org/abs/{r['id']}",
+            kayit = {"id": r["id"], "kaynak": kaynak, "dil": "en", "url": f"https://arxiv.org/abs/{r['id']}",
                      "yil": int("20" + r["id"][:2]), "baslik": r.get("title", "").replace("\n", " "),
                      "kategori": r["categories"], "birincil": c[0].startswith("astro-ph")}
             lis = r.get("license") or ""
@@ -571,7 +580,7 @@ def arxiv_pdf(a):
             if cc_acik_mi(lis):
                 kayit["lisans"] = f"{lis} (arXiv)"
                 lisansli.append(kayit)
-            elif doi.startswith(DERGI_DOI) and kayit["yil"] >= 2016:
+            elif not komsu and doi.startswith(DERGI_DOI) and kayit["yil"] >= 2016:
                 kayit["doi"] = doi
                 dergi.append(kayit)
             else:
@@ -641,10 +650,10 @@ def main():
             s = arxiv(a, k, astro)
         elif k in ("libretexts", "pressbooks", "doab"):
             s = kitap(a, k)
-        elif k == "arxiv_pdf":
+        elif k in ("arxiv_pdf", "arxiv_komsu"):
             if not a.arxiv_meta:
                 a.arxiv_meta = next(iter(glob.glob("/kaggle/input/**/arxiv-metadata-oai-snapshot.json", recursive=True)))
-            s = arxiv_pdf(a)
+            s = arxiv_pdf(a, k)
         elif k == "ccorpus":
             s = ccorpus(a)
         elif k in GENEL:
