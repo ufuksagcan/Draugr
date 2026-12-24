@@ -549,7 +549,7 @@ def arxiv_pdf(a, kaynak="arxiv_pdf"):
     GCS arşivindeki son PDF sürümünden."""
     from multiprocessing.pool import ThreadPool
     haric = set()
-    for f in glob.glob(a.arxiv_haric, recursive=True) if a.arxiv_haric else []:
+    for f in [f for g in filter(None, (a.arxiv_haric or "").split(",")) for f in glob.glob(g, recursive=True)]:
         for line in gzip.open(f, "rt", encoding="utf-8"):
             haric.add(json.loads(line)["id"])
     print(f"[arxiv_pdf] Common Pile'da olan {len(haric):,} makale atlanacak", flush=True)
@@ -615,6 +615,115 @@ def arxiv_pdf(a, kaynak="arxiv_pdf"):
     return y.kapat()
 
 
+DERGI_ISSN = ("1538-4357", "2041-8213", "1538-3881", "1538-4365", "2632-3338", "1538-3873", "2515-5172",
+              "1365-2966", "1745-3933", "2752-8200", "1432-0746", "1432-0754", "2218-1997", "2075-4434",
+              "2296-987X", "1448-6083", "2053-051X", "1475-7516", "1090-2643", "1572-9672", "1614-4961",
+              "1573-093X", "1572-946X", "1572-9508", "1674-4527", "1521-3994", "2565-6120", "1873-5088",
+              "2169-9100", "1945-5100", "2095-9273")
+
+
+def _baslik_anahtar(t):
+    return re.sub(r"[^a-z0-9]", "", (t or "").lower())[:120]
+
+
+def crossref_cc_dergi(issn, cursor_sinir=400):
+    """Bir derginin 2000+ yayınlarından CC BY/BY-SA/CC0 lisanslıları: {doi: (baslik_anahtar, lisans)}."""
+    import requests
+    out, cursor = {}, "*"
+    for _ in range(cursor_sinir):
+        for deneme in range(5):
+            try:
+                g = requests.get("https://api.crossref.org/works", timeout=90,
+                                 headers={"User-Agent": "draugr-astro-corpus/0.1 (open-license check)"},
+                                 params={"filter": f"issn:{issn},from-pub-date:2000,has-license:true",
+                                         "select": "DOI,title,license", "rows": 1000, "cursor": cursor})
+                if g.status_code == 200:
+                    break
+            except Exception:
+                pass
+            time.sleep(5 * (deneme + 1))
+        else:
+            break
+        m = g.json()["message"]
+        for it in m.get("items", []):
+            for l in it.get("license", []):
+                if cc_acik_mi(l.get("URL")) and l.get("content-version") in ("vor", "am", "unspecified", None):
+                    out[it["DOI"].lower()] = (_baslik_anahtar((it.get("title") or [""])[0]), l["URL"])
+                    break
+        if not m.get("items") or not m.get("next-cursor"):
+            break
+        cursor = m["next-cursor"]
+    return issn, out
+
+
+def arxiv_dergi(a, kaynak="arxiv_dergi"):
+    """Dergi sürümü CC lisanslı olup arXiv kaydında DOI'si eksik ya da önceki taramada denetlenmemiş astro makaleleri:
+    Crossref'ten derginin CC listesi alınır, arXiv kataloğuyla DOI ya da başlıkla eşlenir, metin arXiv PDF'inden."""
+    from multiprocessing.pool import ThreadPool
+    haric = set()
+    for f in [f for g in filter(None, (a.arxiv_haric or "").split(",")) for f in glob.glob(g, recursive=True)]:
+        for line in gzip.open(f, "rt", encoding="utf-8"):
+            haric.add(json.loads(line)["id"])
+    print(f"[{kaynak}] önceden alınmış {len(haric):,} makale atlanacak", flush=True)
+    cc_doi, cc_baslik = {}, {}
+    with ThreadPool(4) as tp:
+        for issn, d in tp.imap_unordered(crossref_cc_dergi, DERGI_ISSN):
+            print(f"  Crossref {issn}: CC {len(d):,}", flush=True)
+            for doi, (b, lis) in d.items():
+                cc_doi[doi] = lis
+                if len(b) >= 20:
+                    cc_baslik[b] = (doi, lis)
+    print(f"[{kaynak}] Crossref CC toplam {len(cc_doi):,} DOI", flush=True)
+    y = Yazici(a.is_klasoru, kaynak)
+    liste = []
+    with open(a.arxiv_meta, encoding="utf-8") as fh:
+        for line in fh:
+            r = json.loads(line)
+            if "/" in r["id"] or r["id"] in haric:
+                continue
+            c = r["categories"].split()
+            astro_mu = any(x.startswith("astro-ph") for x in c)
+            doi = (r.get("doi") or "").split()[0].lower() if r.get("doi") else ""
+            eslesme = None
+            if doi in cc_doi:
+                eslesme = (doi, cc_doi[doi], "doi")
+            else:
+                b = _baslik_anahtar(r.get("title", "").replace("\n", " "))
+                if b in cc_baslik:
+                    eslesme = (*cc_baslik[b], "baslik")
+            if not eslesme:
+                continue
+            if not astro_mu and T.astro_puani(r.get("title", "") + " " + r.get("abstract", ""), "en") < 2:
+                y.ele("astro_degil")
+                continue
+            y.say["okunan"] += 1
+            y.say[f"eslesme_{eslesme[2]}"] = y.say.get(f"eslesme_{eslesme[2]}", 0) + 1
+            if not T.ornekte_mi(r["id"], a.oran):
+                continue
+            liste.append({"id": r["id"], "kaynak": kaynak, "dil": "en", "url": f"https://arxiv.org/abs/{r['id']}",
+                          "yil": int("20" + r["id"][:2]), "baslik": r.get("title", "").replace("\n", " "),
+                          "kategori": r["categories"], "birincil": c[0].startswith("astro-ph"),
+                          "lisans": f"{eslesme[1]} (yayımlanmış sürüm doi:{eslesme[0]}; metin arXiv sürümünden)"})
+    print(f"[{kaynak}] indirilecek {len(liste):,} (doi {y.say.get('eslesme_doi', 0):,}, başlık {y.say.get('eslesme_baslik', 0):,})",
+          flush=True)
+    t0 = time.time()
+    with Pool(a.cekirdek * 2, initializer=T.lid_yukle) as pool:
+        for i, (tur, r, neden) in enumerate(pool.imap_unordered(_pdf_isle, liste, chunksize=2)):
+            if r is None:
+                y.ele(neden)
+            else:
+                r["kaynak"] = kaynak
+                y.aday(r)
+            if i % 2000 == 0:
+                print(f"  [{i:,}/{len(liste):,}] {time.time() - t0:.0f} sn · aday {y.say['aday']:,} "
+                      f"({y.say['aday_karakter'] / 1e6:.0f} M kr)", flush=True)
+            if a.cc_sure_dk and time.time() - t0 > a.cc_sure_dk * 60:
+                print(f"[{kaynak}] süre doldu", flush=True)
+                pool.terminate()
+                break
+    return y.kapat()
+
+
 # ---------------------------------------------------------------- ana
 
 def main():
@@ -654,6 +763,10 @@ def main():
             if not a.arxiv_meta:
                 a.arxiv_meta = next(iter(glob.glob("/kaggle/input/**/arxiv-metadata-oai-snapshot.json", recursive=True)))
             s = arxiv_pdf(a, k)
+        elif k == "arxiv_dergi":
+            if not a.arxiv_meta:
+                a.arxiv_meta = next(iter(glob.glob("/kaggle/input/**/arxiv-metadata-oai-snapshot.json", recursive=True)))
+            s = arxiv_dergi(a, k)
         elif k == "ccorpus":
             s = ccorpus(a)
         elif k in GENEL:
