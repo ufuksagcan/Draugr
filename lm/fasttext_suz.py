@@ -241,6 +241,8 @@ def parke_listesi(dil, yerel=None):
     # Sabit tohumla karıştır: farklı Common Crawl dökümlerinden çeşitlilik, derlem.py'nin web_tr için okuduğu
     # ilk dosyalarla daha az çakışma.
     random.Random(42).shuffle(dosyalar)
+    if os.environ.get("DRAUGR_TERS") == "1":  # ikinci oturum listeyi sondan tarar, ilkiyle çakışmaz
+        dosyalar.reverse()
     return dosyalar
 
 
