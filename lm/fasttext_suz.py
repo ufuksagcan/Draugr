@@ -43,6 +43,12 @@ WEB = {
 # İngilizce için tüm FineWeb-Edu'yu taramak: DRAUGR_WEB_EN_YOL=data (varsayılan: 100 milyar parçalık örnek).
 if os.environ.get("DRAUGR_WEB_EN_YOL"):
     WEB["en"]["yol"] = os.environ["DRAUGR_WEB_EN_YOL"]
+# Başka bir İngilizce web kaynağı: DRAUGR_WEB_EN=finefineweb → m-a-p/FineFineWeb astronomy/ (jsonl, FineWeb'den
+# konuya göre ayrılmış; README'ye göre ~5,4B token; yaklaşık %30'u uzay sanayii/ürün sayfası, fastText ve sıkı
+# süzgeç bunları ayıklar).
+if os.environ.get("DRAUGR_WEB_EN") == "finefineweb":
+    WEB["en"] = dict(repo="m-a-p/FineFineWeb", yol="astronomy", kaynak="finefineweb_astro",
+                     lisans="Apache-2.0 (FineWeb ODC-By 1.0 türevi)")
 ANAHTAR = {"en": ASTRO_EN_RE, "tr": ASTRO_TR_RE}
 ASTROLOJI = {
     "en": [re.compile(p, re.I) for p in [r"horoscope", r"astrolog", r"zodiac sign", r"natal chart", r"birth chart",
@@ -224,11 +230,12 @@ def egit(a):
 
 def parke_listesi(dil, yerel=None):
     if yerel:
-        return sorted(glob.glob(os.path.join(yerel, "**", "*.parquet"), recursive=True))
+        return sorted(glob.glob(os.path.join(yerel, "**", "*.parquet"), recursive=True)
+                      + glob.glob(os.path.join(yerel, "**", "*.jsonl"), recursive=True))
     from huggingface_hub import HfApi
     w = WEB[dil]
     dosyalar = sorted(f.path for f in HfApi().list_repo_tree(w["repo"], path_in_repo=w["yol"], repo_type="dataset",
-                                                             recursive=True) if f.path.endswith(".parquet"))
+                                                             recursive=True) if f.path.endswith((".parquet", ".jsonl")))
     if not dosyalar:
         raise SystemExit(f"{w['repo']}/{w['yol']} altında parke dosyası bulunamadı; WEB sözlüğündeki yolu düzeltin.")
     # Sabit tohumla karıştır: farklı Common Crawl dökümlerinden çeşitlilik, derlem.py'nin web_tr için okuduğu
@@ -265,12 +272,29 @@ def _dosya_isle(is_):
     ast = ASTROLOJI[dil]
     from web_sikilik import sikilik
     sayi = {"belge": 0, "secilen": 0, "kelime": 0, "astroloji": 0}
-    hedef = os.path.join(parca_klasoru, f"{sira:05d}.jsonl.gz")
-    with gzip.open(hedef + ".tmp", "wt", encoding="utf-8", compresslevel=3) as fo:
+    hedef = os.path.join(parca_klasoru, f"{w['kaynak']}_{sira:05d}.jsonl.gz")
+
+    def gruplar():
+        if dosya.endswith(".jsonl"):
+            d = {"text": [], "url": []}
+            with open(dosya, encoding="utf-8") as fh:
+                for satir in fh:
+                    r = json.loads(satir)
+                    d["text"].append(r.get("text"))
+                    d["url"].append(r.get("url"))
+                    if len(d["text"]) == 4096:
+                        yield d
+                        d = {"text": [], "url": []}
+            if d["text"]:
+                yield d
+            return
         pf = pq.ParquetFile(dosya)
         sutunlar = [c for c in ("text", "url", "id") if c in pf.schema_arrow.names]
         for grup in pf.iter_batches(batch_size=4096, columns=sutunlar):
-            d = grup.to_pydict()
+            yield grup.to_pydict()
+
+    with gzip.open(hedef + ".tmp", "wt", encoding="utf-8", compresslevel=3) as fo:
+        for d in gruplar():
             for j, t in enumerate(d["text"]):
                 sayi["belge"] += 1
                 if not t or not yeterli_mi(t):
