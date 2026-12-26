@@ -40,6 +40,9 @@ WEB = {
     "en": dict(repo="HuggingFaceFW/fineweb-edu", yol="sample/100BT", kaynak="fineweb_edu", lisans="ODC-By 1.0"),
     "tr": dict(repo="HuggingFaceFW/fineweb-2", yol="data/tur_Latn/train", kaynak="fineweb_2", lisans="ODC-By 1.0"),
 }
+# İngilizce için tüm FineWeb-Edu'yu taramak: DRAUGR_WEB_EN_YOL=data (varsayılan: 100 milyar parçalık örnek).
+if os.environ.get("DRAUGR_WEB_EN_YOL"):
+    WEB["en"]["yol"] = os.environ["DRAUGR_WEB_EN_YOL"]
 ANAHTAR = {"en": ASTRO_EN_RE, "tr": ASTRO_TR_RE}
 ASTROLOJI = {
     "en": [re.compile(p, re.I) for p in [r"horoscope", r"astrolog", r"zodiac sign", r"natal chart", r"birth chart",
