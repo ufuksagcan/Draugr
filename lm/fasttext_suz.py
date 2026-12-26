@@ -345,6 +345,11 @@ def suz(a):
     if toplam() >= a.hedef_kelime or not bekleyen:
         print("Hedefe ulaşılmış ya da taranacak dosya kalmamış.")
         return
+    # İşçiler başlamadan süzgeci burada bir kez yükle: fasttext kurulu değilse ya da model yoksa havuz sonsuza dek
+    # çöken işçi açmasın, hemen anlaşılır bir hatayla dursun.
+    if not os.path.exists(model_yolu):
+        raise SystemExit(f"Süzgeç yok: {model_yolu}. Önce 'ornek' ve 'egit' adımlarını çalıştırın.")
+    ft_yukle(model_yolu)
     gecici = a.gecici or os.path.join("/tmp", f"ft_parke_{dil}")
     isler = [(i, y, dil, a.esik, parca_klasoru, a.yerel, gecici) for i, y in bekleyen]
     t0, taranan = time.time(), 0
