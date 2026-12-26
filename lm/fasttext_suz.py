@@ -389,6 +389,26 @@ def _minhash(metin, num_perm):
     return m
 
 
+_bir_dil, _bir_perm = "en", 64
+
+
+def _birlestir_isci(dil, num_perm):
+    global _bir_dil, _bir_perm
+    _bir_dil, _bir_perm = dil, num_perm
+
+
+def _birlestir_hazirla(satir):
+    """İşçide: satırı çöz, (İngilizcede) sıkı süzgeç, tam kopya anahtarı ve MinHash imzası."""
+    r = json.loads(satir)
+    if _bir_dil == "en":  # ilk toplamanın (eski_*) sayfaları da aynı sıkı süzgeçten geçsin
+        from web_sikilik import sikilik
+        neden, t2 = sikilik(r["text"], r.get("url") or "")
+        if neden:
+            return neden, None, None, None
+        r["text"] = t2
+    return "", r, anahtar(r["text"]), _minhash(r["text"], _bir_perm)
+
+
 def birlestir(a):
     from datasketch import MinHashLSH
     dil = a.dil
@@ -407,25 +427,21 @@ def birlestir(a):
             print(f"  {ad}: {i + 1:,} madde LSH'ye eklendi", flush=True)
     os.makedirs(a.cikti, exist_ok=True)
     hedef = os.path.join(a.cikti, f"web_{dil}_astro.jsonl.gz")
-    with gzip.open(hedef + ".tmp", "wt", encoding="utf-8", compresslevel=3) as fo:
+    # Ağır iş (sıkı süzgeç + MinHash imzası) işçi havuzunda paralel; LSH karşılaştırması sırayla ana süreçte.
+    from multiprocessing import Pool
+    with gzip.open(hedef + ".tmp", "wt", encoding="utf-8", compresslevel=3) as fo, \
+            Pool(a.isci, initializer=_birlestir_isci, initargs=(dil, a.num_perm)) as havuz:
         for p in parcalar:
             with gzip.open(p, "rt", encoding="utf-8") as fh:
-                for line in fh:
-                    r = json.loads(line)
+                for neden, r, k, m in havuz.imap(_birlestir_hazirla, fh, chunksize=256):
                     say["okunan"] += 1
-                    if dil == "en":  # ilk toplamanın (eski_*) sayfaları da aynı sıkı süzgeçten geçsin
-                        from web_sikilik import sikilik
-                        neden, t2 = sikilik(r["text"], r.get("url") or "")
-                        if neden:
-                            say["sikilik_" + neden] = say.get("sikilik_" + neden, 0) + 1
-                            continue
-                        r["text"] = t2
-                    k = anahtar(r["text"])
+                    if neden:
+                        say["sikilik_" + neden] = say.get("sikilik_" + neden, 0) + 1
+                        continue
                     if k in gorulen:
                         say["birebir"] += 1
                         continue
                     gorulen.add(k)
-                    m = _minhash(r["text"], a.num_perm)
                     es = lsh.query(m)
                     if es:
                         say["viki_kopyasi" if any(e.startswith("v") for e in es) else "benzer"] += 1
@@ -486,6 +502,7 @@ def main():
     p.add_argument("--cikti", required=True, help="ham klasörü: web_<dil>_astro.jsonl.gz buraya yazılır")
     p.add_argument("--ham", default="", help="derlem.py çıktısı: Vikipedi kopyalarını atmak için")
     p.add_argument("--num_perm", type=int, default=64)
+    p.add_argument("--isci", type=int, default=os.cpu_count())
     p = ekle("gozden_gecir")
     p.add_argument("--dil", required=True, choices=["en", "tr"])
     p.add_argument("--esik", type=float, default=0.8)
