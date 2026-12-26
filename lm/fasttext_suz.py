@@ -367,6 +367,10 @@ def suz(a):
                 print("Hedef kelimeye ulaşıldı.", flush=True)
                 havuz.terminate()
                 break
+            if os.environ.get("DRAUGR_SURE_DK") and time.time() - t0 > 60 * float(os.environ["DRAUGR_SURE_DK"]):
+                print("Süre sınırına ulaşıldı; kalan dosyalar sonraki çalıştırmaya.", flush=True)
+                havuz.terminate()
+                break
     print(f"[{dil}] bitti: {toplam():,} kelime, {(time.time() - t0) / 60:.0f} dk", flush=True)
 
 
