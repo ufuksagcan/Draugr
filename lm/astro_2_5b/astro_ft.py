@@ -28,7 +28,7 @@ POZ, NEG = "__label__astro", "__label__diger"
 KELIME = re.compile(r"\w+", re.UNICODE)
 # Tekilleştirmede öncelik: önce gelen kalır.
 ONCELIK = ["libretexts", "pressbooks", "doab", "oercommons", "wiki_en", "wikimedia", "wiki_tr", "arxiv_tam", "arxiv_pdf", "arxiv_dergi", "arxiv_komsu", "pes2o",
-           "arxiv_ozet", "stackexchange", "news", "youtube", "cccc",
+           "arxiv_ozet", "stackexchange", "news", "youtube", "cccc", "web_en",
            "ceviri_libretexts", "ceviri_pressbooks", "ceviri_doab", "ceviri_wiki_en"]
 PARCA = 300  # kelime
 

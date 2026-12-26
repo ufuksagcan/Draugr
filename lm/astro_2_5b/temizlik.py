@@ -556,7 +556,7 @@ def son_temizlik(r, ad):
         return "kara_liste", None
     if birlesik_isaret_orani(t) > 0.003:
         return "pdf_bozuk", None
-    if ad in ("cccc", "youtube", "news") and (KARA_ALAN.search(r.get("url") or "") or KARA_ALAN.search(t[:3000])):
+    if ad in ("cccc", "youtube", "news", "web_en") and (KARA_ALAN.search(r.get("url") or "") or KARA_ALAN.search(t[:3000])):
         return "kara_liste", None
     if ad in ("cccc", "youtube") and SOZDE.search((r.get("baslik") or "") + " " + t[:2000]):
         return "sozde_bilim", None

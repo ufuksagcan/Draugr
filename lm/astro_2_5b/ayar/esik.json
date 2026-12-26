@@ -19,7 +19,8 @@
   "arxiv_pdf:capraz": 0.6,
   "arxiv_dergi:birincil": 0.3,
   "arxiv_dergi:capraz": 0.6,
-  "arxiv_komsu:capraz": 0.7
+  "arxiv_komsu:capraz": 0.7,
+  "web_en": 0.3
  },
  "tr": {
   "varsayilan": 0.6,
