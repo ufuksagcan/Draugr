@@ -122,8 +122,10 @@ GIRIS_POZ = {
 AYLAR = ("Ocak|Şubat|Mart|Nisan|Mayıs|Haziran|Temmuz|Ağustos|Eylül|Ekim|Kasım|Aralık|January|February|March|April|"
          "May|June|July|August|September|October|November|December")
 TARIH_BASLIK = re.compile(rf"^(\d{{1,2}} ({AYLAR})|({AYLAR}) \d{{1,2}}|\d{{1,4}}( BC| AD| MÖ)?|\d{{1,4}}'?(ler|lar|s))$")
-ANLAM = re.compile(r"may (also )?refer to|şunlara? (atıfta bulunabilir|karşılık gelebilir)|anlamlarına gelebilir|"
-                   r"şunları ifade eder|anlam ayrımı|disambiguation", re.I)
+# Anlam ayrımı sayfası: "X may refer to:" gibi iki noktayla biten kalıp (düz metindeki "may also refer to the time"
+# maddeyi elemesin) ya da açık "anlam ayrımı / disambiguation" etiketi.
+ANLAM = re.compile(r"(may (also )?refer to|şunlara? (atıfta bulunabilir|karşılık gelebilir)|anlamlarına gelebilir|"
+                   r"şunları ifade eder)\s*:|anlam ayrımı|disambiguation", re.I)
 
 
 def liste_mi(r):
@@ -393,6 +395,11 @@ def sec(a):
                             s["kunye_kesilemedi"] += 1
                             continue
                         r["text"] = T.kaynakca_pencere_sil(t2)
+                    neden, t3 = T.son_temizlik(r, ad)
+                    if t3 is None or len(t3) < 200:
+                        s[neden or "kisa"] = s.get(neden or "kisa", 0) + 1
+                        continue
+                    r["text"] = t3
                     if ad == "arxiv_ozet" and r["id"] in tam_kimlik:
                         s["tam_metni_var"] += 1
                         continue

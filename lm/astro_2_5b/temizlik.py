@@ -520,3 +520,51 @@ def ornekte_mi(kimlik, oran):
         return True
     h = int(hashlib.md5(str(kimlik).encode()).hexdigest()[:8], 16)
     return h / 0xFFFFFFFF < oran
+
+
+# ---------------------------------------------------------------- son temizlik (Gemini incelemesi, 26 Ara)
+
+KARA_ALAN = re.compile(r"waset\.org|omicsonline|libertariannews|thunderbolts\.info|holoscience|electric-?universe|"
+                       r"electric-cosmos|plasma-?universe\.com|siderealtimes|viewzone|godlikeproductions", re.I)
+SOZDE = re.compile(r"\b(UFOs?|Nibiru|Planet X|SCP[- ]\d|Anunnaki|ancient aliens?|flat earth|reptilians?|"
+                   r"electric universe|hollow earth|chemtrails?)\b", re.I)
+PDF_SABLON = re.compile(r"(Draft version [A-Z][a-z]+ \d{1,2}, \d{4}\s*)?Typeset using L\s?A\s?T\s?E\s?X[^\n]{0,60}?"
+                        r"(AASTeX\s?\d*|style( in AASTeX\s?\d*)?)|Astronomy & Astrophysics manuscript no\.\s*\S+\s+[A-Z][a-z]+ \d{1,2}, \d{4}|"
+                        r"MNRAS\s+0{2,3},\s*1[–-]\d+\s*\(\d{4}\)|Preprint \d+ [A-Z][a-z]+ \d{4} Compiled using MNRAS "
+                        r"LATEX style file v\d\.\d")
+WIKI_GEZINTI = re.compile(r"^\s*(<<.*\|.*>>|<<.*|.*>>|\d\)\.\./.*|.*type=\"[^\"]*\"\}?.*|[+-] (Yes|No)\b.*|\{ .* \}.*)\s*$",
+                          re.M)
+SE_YORUM = re.compile(r"^\s*(@\w+\b.*|.*\b(Recommend closing|voting to close|I'm voting to close|"
+                      r"Welcome to (Astronomy|Space Exploration|Physics) ?(SE|Stack Exchange)|"
+                      r"please (edit|clarify) your question)\b.*)\s*$", re.M | re.I)
+
+
+KARA_KIMLIK = {"cc:https://openalex.org/W4380724012"}   # hakemsiz sözde bilim, bozuk PDF (ccorpus_tr)
+
+
+def birlesik_isaret_orani(metin):
+    """PDF'ten bozuk çıkan Türkçe/aksanlı metin: harfin ardından ayrı duran birleştirici işaret (fizi ̆gin)."""
+    n = sum(1 for ch in metin if 0x300 <= ord(ch) <= 0x36F)
+    return n / max(1, len(metin))
+
+
+def son_temizlik(r, ad):
+    """Seçimden önce son süzgeç: None = belgeyi at (neden, metin). Metin gerekirse temizlenmiş olarak döner."""
+    import unicodedata
+    t = unicodedata.normalize("NFC", r["text"])
+    if r.get("id") in KARA_KIMLIK:
+        return "kara_liste", None
+    if birlesik_isaret_orani(t) > 0.003:
+        return "pdf_bozuk", None
+    if ad in ("cccc", "youtube", "news") and (KARA_ALAN.search(r.get("url") or "") or KARA_ALAN.search(t[:3000])):
+        return "kara_liste", None
+    if ad in ("cccc", "youtube") and SOZDE.search((r.get("baslik") or "") + " " + t[:2000]):
+        return "sozde_bilim", None
+    if ad.startswith(("arxiv_pdf", "arxiv_dergi", "arxiv_komsu", "ccorpus")):
+        t = PDF_SABLON.sub(" ", t)
+    if ad in ("wikimedia", "ceviri_wikimedia"):
+        t = WIKI_GEZINTI.sub("", t)
+    if ad == "stackexchange":
+        t = SE_YORUM.sub("", t)
+    t = re.sub(r"\n{3,}", "\n\n", t)
+    return "", t
