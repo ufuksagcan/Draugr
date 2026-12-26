@@ -263,6 +263,7 @@ def _dosya_isle(is_):
                     return sira, yol, {"hata": str(e)[:200]}
                 time.sleep(10 * (deneme + 1))
     ast = ASTROLOJI[dil]
+    from web_sikilik import sikilik
     sayi = {"belge": 0, "secilen": 0, "kelime": 0, "astroloji": 0}
     hedef = os.path.join(parca_klasoru, f"{sira:05d}.jsonl.gz")
     with gzip.open(hedef + ".tmp", "wt", encoding="utf-8", compresslevel=3) as fo:
@@ -280,7 +281,14 @@ def _dosya_isle(is_):
                 if puan(ast, t) >= 2:
                     sayi["astroloji"] += 1
                     continue
-                kayit = {"text": t.strip(), "url": d["url"][j] if "url" in d else None, "skor": round(p, 4),
+                url = d["url"][j] if "url" in d else None
+                if dil == "en":
+                    neden, t2 = sikilik(t, url or "")
+                    if neden:
+                        sayi[neden] = sayi.get(neden, 0) + 1
+                        continue
+                    t = t2
+                kayit = {"text": t.strip(), "url": url, "skor": round(p, 4),
                          "kaynak": w["kaynak"], "lisans": w["lisans"], "dil": dil}
                 fo.write(json.dumps(kayit, ensure_ascii=False) + "\n")
                 sayi["secilen"] += 1
@@ -326,7 +334,8 @@ def suz(a):
             taranan += sayi["belge"]
             hiz = taranan / (time.time() - t0)
             print(f"  {os.path.basename(yol)}: {sayi['belge']:,} belge → {sayi['secilen']:,} astro "
-                  f"(%{100 * sayi['secilen'] / max(1, sayi['belge']):.2f}, {sayi['astroloji']} astroloji atıldı) | "
+                  f"(%{100 * sayi['secilen'] / max(1, sayi['belge']):.2f}, {sayi['astroloji']} astroloji atıldı; "
+                  f"sıkı süzgeç: {', '.join(f'{k} {v}' for k, v in sayi.items() if k not in ('belge', 'secilen', 'kelime', 'astroloji'))}) | "
                   f"toplam {toplam():,} kelime | {hiz:,.0f} belge/sn", flush=True)
             if toplam() >= a.hedef_kelime:
                 print("Hedef kelimeye ulaşıldı.", flush=True)
@@ -369,6 +378,13 @@ def birlestir(a):
                 for line in fh:
                     r = json.loads(line)
                     say["okunan"] += 1
+                    if dil == "en":  # ilk toplamanın (eski_*) sayfaları da aynı sıkı süzgeçten geçsin
+                        from web_sikilik import sikilik
+                        neden, t2 = sikilik(r["text"], r.get("url") or "")
+                        if neden:
+                            say["sikilik_" + neden] = say.get("sikilik_" + neden, 0) + 1
+                            continue
+                        r["text"] = t2
                     k = anahtar(r["text"])
                     if k in gorulen:
                         say["birebir"] += 1
