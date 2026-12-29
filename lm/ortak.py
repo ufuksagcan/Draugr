@@ -27,4 +27,12 @@ BOYLAR = {
     "kucuk": dict(n_katman=8,  n_bas=8,  d_model=512, blok=1024),
     # Colab A100, birimler yeterse (≈ 110M)
     "orta":  dict(n_katman=12, n_bas=12, d_model=768, blok=1024),
+    # İngilizce astronomi ön eğitimi (~3,2 milyar parça, lm/colab/draugr_astro_on_egitim_a100.ipynb).
+    # 2048 parça bağlam: uzun makaleler ve uzun kart + cevaplar tek pencereye sığsın. Baş boyu hep 64.
+    "kucuk2k": dict(n_katman=8,  n_bas=8,  d_model=512,  blok=2048),   # ≈ 42M
+    "orta2k":  dict(n_katman=12, n_bas=12, d_model=768,  blok=2048),   # ≈ 110M
+    "buyuk2k": dict(n_katman=16, n_bas=16, d_model=1024, blok=2048),   # ≈ 235M
 }
+
+# Boyların ön eğitimdeki en yüksek öğrenme oranı (egit.py --lr verilmezse). Büyüdükçe düşer.
+ON_LR = {"mini": 3e-3, "kucuk": 2e-3, "kucuk2k": 2e-3, "orta": 1.2e-3, "orta2k": 1e-3, "buyuk2k": 7e-4}

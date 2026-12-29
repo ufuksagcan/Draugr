@@ -25,6 +25,7 @@ def _baslat(yol):
     global _sp
     import sentencepiece as spm
     _sp = spm.SentencePieceProcessor(model_file=yol)
+    assert _sp.get_piece_size() <= 65535, "sözlük uint16'ya sığmıyor"
 
 
 def _belgeler(metinler, val_her=100):
@@ -110,7 +111,7 @@ def sohbet_paketle(klasor, cikti, havuz):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ham", required=True)
-    ap.add_argument("--sohbet", required=True)
+    ap.add_argument("--sohbet", default="", help="sohbet_verisi.py çıktısı; yalnız düz metin paketlenecekse boş")
     ap.add_argument("--sp", required=True)
     ap.add_argument("--cikti", required=True)
     ap.add_argument("--isci", type=int, default=os.cpu_count())
@@ -124,12 +125,15 @@ def main():
                 ad = f[: -len(".jsonl.gz")]
                 meta[ad] = kaynak_paketle(os.path.join(a.ham, f), ad, a.cikti, havuz)
                 json.dump(meta, open(meta_yol, "w"), indent=1)
-        meta["sohbet"] = sohbet_paketle(a.sohbet, a.cikti, havuz)
+        if a.sohbet:
+            meta["sohbet"] = sohbet_paketle(a.sohbet, a.cikti, havuz)
+    import hashlib
     import sentencepiece as spm
     sp = spm.SentencePieceProcessor(model_file=a.sp)
     meta["_sozluk"] = sp.get_piece_size()
+    meta["_sp_md5"] = hashlib.md5(open(a.sp, "rb").read()).hexdigest()  # eğitim aynı sözlükle mi, denetlemek için
     json.dump(meta, open(meta_yol, "w"), indent=1)
-    top = sum(v.get("train", 0) for k, v in meta.items() if not k.startswith("_"))
+    top = sum(v.get("train", 0) for k, v in meta.items() if not k.startswith("_") and isinstance(v, dict))
     print(f"Toplam eğitim parçası: {top / 1e6:.0f} M")
 
 
