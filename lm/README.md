@@ -30,6 +30,7 @@ Colab'da veri hazırlığı CPU çalışma zamanında yapılır (GPU birimi harc
 | `model.py` | Küçük GPT (RoPE, RMSNorm, SwiGLU) |
 | `egit.py` | `on` (ön eğitim) ve `sohbet` aşamaları; kaynak karışımı `ortak.py`'de. `--karisim dogal`: klasördeki bütün kaynaklar boyları oranında, karıştırılmış sırayla ve yerine koymadan (bir turda her pencere bir kez). Kaldığı yerden birebir sürer; bozuk (NaN) adımı atlar, GPU belleği yetmezse 3 koduyla çıkar. Hızı ve kalan süreyi/birimi yazar |
 | `astro_2_5b/on_egitim_veri.py` | Astronomi ön eğitim verisini Kaggle çekirdeğinin sabit bir sürümünden (`ufuksacan/draugr-astro-son2/versions/8`) doğrudan Colab'a indirir, paketler, parça sayılarını çekirdeğin raporuyla karşılaştırır |
+| `colab/draugr_sohbet_orta2k.ipynb` | İngilizce astronomi ön eğitiminden (`<BOY>/on/model_on.pt`) sohbet ince ayarı: Kaggle `draugr-karisik-sohbet`, `DIL="en"` ile yalnız İngilizce. L4'te ≈ 20 dakika |
 | `colab/draugr_sohbet_yenile.ipynb` | Yalnızca sohbet aşamasını yeni veriyle yeniden eğitir: Poltergeist ve Phobetor kartları, selam, konu dışı ve "kart söylemiyor" soruları, farklı soru kalıpları. L4'te yaklaşık 45 dakika sürer |
 | `denetim.py` | Sayı dışı denetim: dil karışması, kapanmamış parantez, kartta olmayan konu, kartta olan şeye "yok" demek. Eğitim sohbetlerindeki 573 bin doğru cevapta hiç yanlış alarm vermez. Selama ve yıldızla ilgisiz sorulara ("Türkiye'nin başkenti?") model çalıştırılmadan kısa, hazır bir cevap verir |
 | `sohbet.py` | Konuşma ve doğruluk ölçümü (hedef: uydurma sayısız cevap ≥ %97) |
