@@ -45,7 +45,7 @@ ZOR_NEG = re.compile(r"\b(astrolog\w*|horoscope|zodiac|birth chart|natal|tarot|s
                      r"galaxy s\d+|samsung|redshift (?:render|shader|database|cluster)|amazon redshift|aws|neptune (?:db|graph)|quasar (?:build|framework|cli)|"
                      r"star wars|star trek|rockstar|five[- ]star|star rating|\d[- ]stars?\b|stardew|starbucks|sun microsystems|"
                      r"mars (?:bar|inc)|fanfic\w*|homeworld|worldbuilding|fictional|my (?:planet|world|story|novel)|spaceengine|"
-                     r"stellaris|minecraft|kerbal|no man's sky|anime|pokemon|roblox|freedom planet|sonic|naruto|genshin|lilac|reacted? to|crossover|my au)\b", re.I)
+                     r"stellaris|minecraft|kerbal|no man's sky|anime|pokemon|roblox|freedom planet|sonic|naruto|genshin|lilac|react(?:s|ed|ing)? to|crossover|my au|imagine|brawl stars|\w*balls|to eclipse|eclipsed|hypothetical|what if|dystopian|alternate history)\b", re.I)
 KOD = re.compile(r"```|\bdef \w+\(|\bimport \w+|#include|\bpublic (?:static|class)\b|console\.log|</?[a-z]+[ >]|\bSELECT\b.*\bFROM\b|"
                  r"\bfunction\s*\(|=>\s*\{|;\s*\n|\bvar \w+ =|\bprint\(|\bSyntaxError|Traceback \(most|\$ (?:pip|npm|sudo)|\{\s*\"\w+\":", re.S)
 FORMUL = re.compile(r"\\\(|\\\[|\\frac|\\sqrt|\\begin|\$\$|\\cdot|\\times|\\boxed|\^\{|_\{")
@@ -54,14 +54,15 @@ SIK = re.compile(r"(?:^|\n)\s*\(?[A-Ea-e][.):]\s+\S.*(?:\n\s*\(?[A-Ea-e][.):]\s+
 RET = re.compile(r"\b(?:I'?m sorry|I am sorry|I apologi[sz]e|I (?:can ?not|can't|cannot|won't|am unable|'m unable|am not able|'m not able)|"
                  r"as an AI|as a language model|an AI language model|I'?m (?:just )?an AI|I do not have (?:access|personal|the ability|real-time)|"
                  r"I don't have (?:access|personal|the ability|real-time)|my (?:knowledge|training) (?:cutoff|cut-off|data)|"
-                 r"as of my (?:last|knowledge)|I'm not able to|not able to provide|unable to provide|consult (?:a|with a) (?:professional|doctor))", re.I)
+                 r"as of my (?:last|knowledge)|I (?:have|had) no personal|I'?m not aware of|I am not aware of|I do not have (?:any )?information|"
+                 r"(?:can|could) you (?:please )?(?:provide|specify|clarify|give me) (?:me )?(?:with )?(?:more|the|which|what)|I'm not able to|not able to provide|unable to provide|consult (?:a|with a) (?:professional|doctor))", re.I)
 # açık uçlu bilgi sorusu olmayan görevler: sert ele + acik fastText'ine negatif
 GOREV = re.compile(r"^\W*(?:please\s+)?(?:(?:can|could|would) you\s+(?:please\s+)?)?(?:write|rewrite|re-write|paraphrase|summari[sz]e|translate|"
                    r"generate|create|compose|draft|continue|complete|edit|proofread|correct|improve|make (?:a|an|me)|give me (?:a|an|\d+) "
                    r"(?:list|story|poem|name|title|slogan|tweet|caption|prompt)|act as|pretend|imagine you|roleplay|role-play|you are (?:a|an)|"
                    r"let's play|reply to|respond to|format|convert|list \d+|brainstorm (?:names|titles)|design a|plan a)\b", re.I)
 YARATICI = re.compile(r"\b(?:story|poem|poetry|lyrics|song|haiku|limerick|screenplay|script|fanfic\w*|novel|chapter|episode|scene|"
-                      r"reacted? to|crossover|fan ?fic|my au|dialogue|essay|cover letter|resume|email|e-mail|tweet|instagram|caption|slogan|midjourney|stable diffusion|"
+                      r"react(?:s|ed|ing)? to|crossover|fan ?fic|my au|roleplay|role[- ]play|table of contents|emojis?|under \d+ (?:characters|words)|dystopian|dialogue|essay|cover letter|resume|email|e-mail|tweet|instagram|caption|slogan|midjourney|stable diffusion|"
                       r"prompt generator|seo|keywords|rpg|dungeon|character named|rap battle|joke about)\b", re.I)
 SORU_BAS = re.compile(r"^\W*(?:what|why|how|when|where|who|which|whose|is|are|was|were|do|does|did|can|could|should|would|will|"
                       r"explain|describe|tell me (?:about|how|why|what)|what's|whats|hows|why's|is it true|define|compare)\b", re.I)
@@ -280,8 +281,12 @@ def sec(klasor, tohum, a):
             say["at: tekrar"] += 1
             continue
         gorulen.add(k)
+        if not (SORU_BAS.search(q0) or "?" in q0) or GOREV.search(q0):
+            say["at: soru biçiminde değil"] += 1
+            continue
         pa, po = p(ma, q0), p(mo, q0)
-        astro = pa >= a.esik_astro and r["kw"] > 0 and not r["zor"]
+        esik = a.esik_astro_wildchat if r["kaynak"] == "wildchat" else a.esik_astro
+        astro = pa >= esik and r["kw"] > 0 and not r["zor"]
         if po < a.esik_acik and not (astro and po >= a.esik_acik_astro):
             say["at: açık uçlu değil (fastText)"] += 1
             continue
@@ -354,6 +359,7 @@ def main():
     ap.add_argument("--oran", type=float, default=1.0, help="deneme için her kaynaktan alınacak dosya oranı")
     ap.add_argument("--isci", type=int, default=4)
     ap.add_argument("--esik_astro", type=float, default=0.6)
+    ap.add_argument("--esik_astro_wildchat", type=float, default=0.85)
     ap.add_argument("--esik_acik", type=float, default=0.5)
     ap.add_argument("--esik_acik_astro", type=float, default=0.3)
     ap.add_argument("--kisi_sinir", type=int, default=40)
