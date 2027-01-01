@@ -45,12 +45,12 @@ ZOR_NEG = re.compile(r"\b(astrolog\w*|horoscope|zodiac|birth chart|natal|tarot|s
                      r"galaxy s\d+|samsung|redshift (?:render|shader|database|cluster)|amazon redshift|aws|neptune (?:db|graph)|quasar (?:build|framework|cli)|"
                      r"star wars|star trek|rockstar|five[- ]star|star rating|\d[- ]stars?\b|stardew|starbucks|sun microsystems|"
                      r"mars (?:bar|inc)|fanfic\w*|homeworld|worldbuilding|fictional|my (?:planet|world|story|novel)|spaceengine|"
-                     r"stellaris|minecraft|kerbal|no man's sky|anime|pokemon|roblox)\b", re.I)
+                     r"stellaris|minecraft|kerbal|no man's sky|anime|pokemon|roblox|freedom planet|sonic|naruto|genshin|lilac|reacted? to|crossover|my au)\b", re.I)
 KOD = re.compile(r"```|\bdef \w+\(|\bimport \w+|#include|\bpublic (?:static|class)\b|console\.log|</?[a-z]+[ >]|\bSELECT\b.*\bFROM\b|"
                  r"\bfunction\s*\(|=>\s*\{|;\s*\n|\bvar \w+ =|\bprint\(|\bSyntaxError|Traceback \(most|\$ (?:pip|npm|sudo)|\{\s*\"\w+\":", re.S)
 FORMUL = re.compile(r"\\\(|\\\[|\\frac|\\sqrt|\\begin|\$\$|\\cdot|\\times|\\boxed|\^\{|_\{")
 SIK = re.compile(r"(?:^|\n)\s*\(?[A-Ea-e][.):]\s+\S.*(?:\n\s*\(?[A-Ea-e][.):]\s+\S.*){2,}|\b(?:which of the following|select the (?:correct|best)|"
-                 r"choose the (?:correct|best)|options?:|answer choices)\b|\bA\)\s.*\bB\)\s", re.I)
+                 r"choose the (?:correct|best)|which statement|true or false|options?:|answer choices)\b|\bA\)\s.*\bB\)\s", re.I)
 RET = re.compile(r"\b(?:I'?m sorry|I am sorry|I apologi[sz]e|I (?:can ?not|can't|cannot|won't|am unable|'m unable|am not able|'m not able)|"
                  r"as an AI|as a language model|an AI language model|I'?m (?:just )?an AI|I do not have (?:access|personal|the ability|real-time)|"
                  r"I don't have (?:access|personal|the ability|real-time)|my (?:knowledge|training) (?:cutoff|cut-off|data)|"
@@ -61,7 +61,7 @@ GOREV = re.compile(r"^\W*(?:please\s+)?(?:(?:can|could|would) you\s+(?:please\s+
                    r"(?:list|story|poem|name|title|slogan|tweet|caption|prompt)|act as|pretend|imagine you|roleplay|role-play|you are (?:a|an)|"
                    r"let's play|reply to|respond to|format|convert|list \d+|brainstorm (?:names|titles)|design a|plan a)\b", re.I)
 YARATICI = re.compile(r"\b(?:story|poem|poetry|lyrics|song|haiku|limerick|screenplay|script|fanfic\w*|novel|chapter|episode|scene|"
-                      r"dialogue|essay|cover letter|resume|email|e-mail|tweet|instagram|caption|slogan|midjourney|stable diffusion|"
+                      r"reacted? to|crossover|fan ?fic|my au|dialogue|essay|cover letter|resume|email|e-mail|tweet|instagram|caption|slogan|midjourney|stable diffusion|"
                       r"prompt generator|seo|keywords|rpg|dungeon|character named|rap battle|joke about)\b", re.I)
 SORU_BAS = re.compile(r"^\W*(?:what|why|how|when|where|who|which|whose|is|are|was|were|do|does|did|can|could|should|would|will|"
                       r"explain|describe|tell me (?:about|how|why|what)|what's|whats|hows|why's|is it true|define|compare)\b", re.I)
@@ -299,21 +299,21 @@ def sec(klasor, tohum, a):
         havuz[(r["kaynak"], tur)].append({"id": "ai" + k, "dil": "en", "tur": tur, "durum": "kartsiz_" + tur, "kart": None,
                                           "mesajlar": r["mesajlar"], "kaynak": "ai_" + r["kaynak"], "model": r.get("model"),
                                           "p_astro": round(pa, 3), "p_acik": round(po, 3), "parca": tok})
-    # genel veri kotası: kaynak payları, yüksek p_acik önce; astronominin tamamı alınır
+    # astronominin tamamı alınır; genel veri tek bütçe, yüksek p_acik önce, kaynak başına üst pay
     secilen, butce = [], a.genel_butce_M * 1e6
-    pay = {"wildchat": 0.45, "magpie": 0.35, "ultrachat": 0.18, "everyday": 0.02}
+    ust = {"wildchat": 0.65, "magpie": 0.6, "ultrachat": 0.25, "everyday": 0.03}
+    genel, top, ktop = [], 0, Counter()
     for (kay, tur), lst in sorted(havuz.items()):
-        if tur == "astro":
-            secilen += lst
+        (secilen if tur == "astro" else genel).extend(lst)
+    genel.sort(key=lambda x: -x["p_acik"])
+    for x in genel:
+        kay = x["kaynak"][3:]
+        if top >= butce or ktop[kay] >= butce * ust[kay]:
+            say[f"at: {kay} genel kotası"] += 1
             continue
-        lst.sort(key=lambda x: -x["p_acik"])
-        sinir, top = butce * pay[kay], 0
-        for x in lst:
-            if top >= sinir:
-                say[f"at: {kay} genel kotası"] += 1
-                continue
-            top += x["parca"]
-            secilen.append(x)
+        top += x["parca"]
+        ktop[kay] += x["parca"]
+        secilen.append(x)
     rng = random.Random(0)
     rng.shuffle(secilen)
     n = len(secilen)
