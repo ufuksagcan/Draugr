@@ -5,7 +5,7 @@ astro satırları train'de 2 kez, genel 1 kez; sınav, val ve test soruları tra
 
 Çıktı paketle.py'nin düzeni: <cikti>/sohbet/{train,val,test}.jsonl, <cikti>/sohbet_{kart,astro,genel}/val.jsonl
 """
-import argparse, gzip, json, os, random, re, sys
+import argparse, glob, gzip, json, os, random, re, sys
 from collections import Counter
 
 KOK = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -49,7 +49,7 @@ def main():
     ek = {b: [] for b in s4}
     for b in ("test", "val", "train"):
         for k in a.ai:
-            for r in oku(os.path.join(k, b + ".jsonl.gz")):
+            for r in (x for y in sorted(glob.glob(os.path.join(k, b + "*.jsonl.gz"))) for x in oku(y)):
                 m = [{"soru": t["soru"], "cevap": bicim_temizle(t["cevap"])} for t in r["mesajlar"]]
                 if any(RET.match(t["cevap"]) or IZ.search(t["cevap"]) for t in m):
                     say["ret/şık izi"] += 1
