@@ -157,7 +157,7 @@ def puanla(konu, soru, c, f):
     elif konu == "isik_yolu" or konu == "uzaklik":
         ok = any(var_mi(c, al(f, x)) for x in gerek)
     else:
-        ok = var_mi(c, v)
+        ok = var_mi(c, v) or konu == "yas" and var_mi(c, v * 1000)   # "560 million years"
     if ok:
         return "dogru", ""
     if KACAMAK.search(c):
