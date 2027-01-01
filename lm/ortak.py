@@ -17,7 +17,8 @@ ON_EGITIM_KARISIM = {
 # Model Türkçe ve İngilizce konuşacak: ön eğitimin yaklaşık %32'si İngilizce. web_*_astro yoksa (fastText
 # süzmesi çalıştırılmadıysa) payları diğer kaynaklara dağılır.
 # Sohbet aşaması: çoğunlukla kart sohbetleri (yalnızca cevaplardan öğrenir), dil unutulmasın diye biraz genel metin.
-SOHBET_KARISIM = {"sohbet": 0.80, "web_tr": 0.08, "wiki_tr": 0.06, "wiki_tr_astro": 0.03, "wiki_en_astro": 0.03}
+# astro_on: ön eğitim metninden kesit (sohbet3_karistir.py); model ön eğitim bilgisini unutmasın diye
+SOHBET_KARISIM = {"sohbet": 0.80, "astro_on": 0.20, "web_tr": 0.08, "wiki_tr": 0.06, "wiki_tr_astro": 0.03, "wiki_en_astro": 0.03}
 
 # Model boyları. Parametre sayısı 32k sözlükle (bağlı gömme) yaklaşık.
 BOYLAR = {

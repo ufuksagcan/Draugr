@@ -509,7 +509,9 @@ def birlestir(a):
             gor.add(r["anahtar"])
             # astronomi: fastText puanı eşiği geçmeli VE soruda en az bir astronomi kelimesi olmalı
             # (yalnız fastText, uzun film/makale bağlamlı soruları da astro sanıyor)
-            r["astro"] = r["kw"] >= 1 and r["ft_astro"] >= (a.esik_astro_tr if r["dil"] == "tr" else a.esik_astro_en)
+            # Stack Exchange astronomi sitesinin hepsi astronomidir (kelime/puan şartı aranmaz).
+            r["astro"] = r["kaynak"] == "se_astronomy" or (
+                r["kw"] >= 1 and r["ft_astro"] >= (a.esik_astro_tr if r["dil"] == "tr" else a.esik_astro_en))
             kayit.append(r)
     rnd = random.Random(0)
     rnd.shuffle(kayit)
@@ -538,7 +540,7 @@ def birlestir(a):
         if r["kaynak"] != "instructurca" or r["ft_kalite"] >= a.esik_kalite_min:
             al(r)
     # 3) İngilizce genel: insan yazımı (SE, oasst) önce, sonra Llama-Nemotron chat, sonra STEM; toplam hedefe kadar
-    once = {"se_physics": 0, "se_space": 0, "oasst2_en": 0, "lnem_chat": 1, "lnem_science": 2, "nem_stem": 3}
+    once = {"se_astronomy": 0, "se_physics": 0, "se_space": 0, "oasst2_en": 0, "lnem_chat": 1, "lnem_science": 2, "nem_stem": 3}
     en = sorted([r for r in kalan if r["dil"] == "en"], key=lambda r: (once.get(r["kaynak"], 4), -r["ft_astro"]))
     for r in en:
         if tok["tr"] + tok["en"] >= hedef:
@@ -599,7 +601,7 @@ def main():
     ap.add_argument("--stem-dosya", type=int, default=300, help="Nemotron stem'den kaç dosya (her biri ~190 MB indirme; 660 en çok)")
     ap.add_argument("--hedef", type=float, default=1000, help="toplam Draugr token (milyon)")
     ap.add_argument("--tr-pay", type=float, default=0.35)
-    ap.add_argument("--esik-astro-en", type=float, default=0.5)
+    ap.add_argument("--esik-astro-en", type=float, default=0.35)
     ap.add_argument("--esik-astro-tr", type=float, default=0.7)
     ap.add_argument("--esik-kalite-min", type=float, default=0.01, help="InstrucTurca'da bunun altı hiç alınmaz")
     ap.add_argument("--asama", default="hepsi", choices=["hepsi", "hazirla", "topla", "birlestir"])
