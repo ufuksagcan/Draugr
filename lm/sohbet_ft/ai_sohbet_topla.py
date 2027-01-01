@@ -175,8 +175,11 @@ def zayif_acik(q):
 # ------------------------------------------------------------------ 1. çıkar
 def satirlar(kaynak, yol):
     if kaynak == "ultrachat_tam":
-        for l in open(yol):
-            d = json.loads(l)["data"]
+        for l in open(yol, errors="replace"):
+            try:
+                d = json.loads(l)["data"]
+            except (ValueError, KeyError, TypeError):
+                continue
             yield {"mesaj": [{"role": "user" if i % 2 == 0 else "assistant", "content": x} for i, x in enumerate(d)], "model": "gpt-3.5-turbo"}
         return
     import pyarrow.parquet as pq
@@ -217,6 +220,13 @@ def satirlar(kaynak, yol):
 
 
 def cikar_is(args):
+    try:
+        return _cikar_is(args)
+    except Exception as e:  # bir dosyanın hatası tüm toplamayı düşürmesin
+        return f"{args[0]}_{args[3]:03d}", {"HATA " + type(e).__name__ + ": " + str(e)[:200]: 1}
+
+
+def _cikar_is(args):
     kaynak, url, klasor, sira = args
     ad = f"{kaynak}_{sira:03d}"
     cik = os.path.join(klasor, "aday", ad + ".jsonl.gz")
