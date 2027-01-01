@@ -14,6 +14,7 @@ import os
 import random
 import re
 import sys
+from collections import Counter, defaultdict
 
 import torch
 
@@ -21,8 +22,8 @@ KOK = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, KOK)
 sys.path.insert(0, os.path.join(KOK, "..", "data"))
 from model import GPT, Ayar  # noqa: E402
-from ortak import CEVAP, KART, SON, SORU  # noqa: E402
-from verify import check_numbers  # noqa: E402
+from ortak import CEVAP, HESAP_KONULARI, KART, SABIT, SON, SORU  # noqa: E402
+from verify import check_numbers, numbers  # noqa: E402
 from denetim import dil, konu_disi, sorunlar  # noqa: E402
 import soru_eslestir as SE  # noqa: E402
 
@@ -64,18 +65,18 @@ class Draugr:
             return hazir, True, 0
         # Niyeti açık soru: cevabı kod verir, kartın doğrulanmış anlatımındaki ilgili cümle (model çalışmaz)
         dogrudan = (SE.kod_cevap(ad, kart, d, soru) if ad else None) or SE.ilgili_cumleler(ad, anlatim, kart)
-        if dogrudan and not check_numbers(dogrudan, facts):
+        if dogrudan and not check_numbers(dogrudan, facts, SABIT):
             return dogrudan, True, 0
         # Anlatım yoksa modelin eğitimde gördüğü kalıpla sorulur ("ışık hızında kaç yılda varırım" → ışığın yaşı)
         model_sorusu = SE.kalip(ad, d) if ad else soru
         onek = self.onek(kart, gecmis, model_sorusu)
         for i in range(deneme):
             c = self._uret(onek, sicaklik if i == 0 else max(sicaklik, 0.7))
-            if (self.bitti and not check_numbers(c, facts) and not sorunlar(c, soru, facts)
+            if (self.bitti and not check_numbers(c, facts, SABIT) and not sorunlar(c, soru, facts)
                     and SE.konuya_uygun(ad, c) and not SE.dokum_mu(c, soru)):
                 return c, True, i + 1
         yedek = SE.ilgili_cumleler(ad, anlatim)
-        if yedek and not check_numbers(yedek, facts):
+        if yedek and not check_numbers(yedek, facts, SABIT):
             return yedek, True, deneme
         return ("Bu soruya kartla doğrulanmış bir cevap üretemedim." if d == "tr" else
                 "I couldn't produce an answer that the card supports."), False, deneme
@@ -107,6 +108,66 @@ def olc(dr, yol, n, tohum=0):
     print(f"  doğru sayıların hepsini veren cevap: %{100 * sonuc['sayilar_tam'] / s:.1f}")
     print(f"  şablon cevapla birebir aynı: %{100 * sonuc['birebir'] / s:.1f}")
     return sonuc
+
+
+def _kart_sayilari(metin, facts):
+    """metindeki, kartın bir değerine denk gelen sayılar: [(yazılış, olası değerler)]"""
+    return [(tok, v) for tok, v in numbers(metin) if not check_numbers(tok, facts)]
+
+
+def olc_ham(dr, yol, n, tohum=0):
+    """Modelin KENDİ cevabı: kodla üretilen cevap yok (soru_eslestir kapalı), yeniden deneme yok, açgözlü ilk
+    deneme; geçmişte şablon cevaplar. Site (LichSpec web/js/draugr_lm.js) bir cevabı şu denetimlerle kabul eder:
+    <|son|> ile bitti, her sayısı kartta ya da SABIT'te, denetim.sorunlar boş. olc() ise kod cevaplarını ve yeniden
+    denemeleri de sayar (eski "%81" oradan), modelin kendi başarısını göstermez.
+    Kartı okuma: şablon cevaptaki kart sayılarının (ör. uzaklık, sıcaklık) modelin cevabında geçme oranı."""
+    satirlar = open(yol, encoding="utf-8").read().splitlines()
+    random.Random(tohum).shuffle(satirlar)
+    top, durum, konu = Counter(), defaultdict(Counter), defaultdict(Counter)
+    ornekler = []
+    for line in satirlar[:n]:
+        r = json.loads(line)
+        if not r.get("kart"):
+            continue
+        facts = json.loads(r["kart"])
+        gecmis = []
+        for m in r["mesajlar"]:
+            c = dr._uret(dr.onek(r["kart"], gecmis, m["soru"]), 0.0)
+            gecmis.append((m["soru"], m["cevap"]))
+            k = "hesap" if m.get("konu") in HESAP_KONULARI else "ana"
+            s = Counter(soru=1, bitti=dr.bitti)
+            s["sayi_dogru"] = not check_numbers(c, facts, SABIT)
+            s["uydurma"] = not s["sayi_dogru"]
+            s["kabul"] = dr.bitti and s["sayi_dogru"] and not sorunlar(c, m["soru"], facts)
+            ref = _kart_sayilari(m["cevap"], facts)
+            if ref:
+                s["ref_kart_sayisi"] += len(ref)
+                s["ref_kart_sayisi_bulundu"] += sum(
+                    any(not check_numbers(t, {"v": v}) for t, _ in numbers(c)) for _, v in ref)
+            s["birebir"] = c.strip() == m["cevap"].strip()
+            for hedef in (top, durum[f"{k}:{r.get('durum')}"], konu[m.get("konu", "?")]):
+                hedef.update(s)
+            if len(ornekler) < 12 and s["uydurma"]:
+                ornekler.append((m["soru"], c, check_numbers(c, facts, SABIT)))
+
+    def yaz(ad, s):
+        n = s["soru"] or 1
+        okuma = f"%{100 * s['ref_kart_sayisi_bulundu'] / s['ref_kart_sayisi']:.0f}" if s["ref_kart_sayisi"] else "-"
+        print(f"  {ad:28s} {s['soru']:5d} soru | sitede ilk denemede kabul %{100 * s['kabul'] / n:5.1f} | uydurma sayı "
+              f"%{100 * s['uydurma'] / n:5.1f} | bitti %{100 * s['bitti'] / n:5.1f} | kart sayısını okuma {okuma} | "
+              f"birebir %{100 * s['birebir'] / n:.1f}")
+
+    print(f"MODELİN KENDİ CEVABI (kod cevabı yok, yeniden deneme yok), {yol}:")
+    yaz("hepsi", top)
+    for ad in sorted(durum):
+        yaz(ad, durum[ad])
+    print("  konu başına (en kötü 12, kabul oranına göre):")
+    for ad, s in sorted(konu.items(), key=lambda x: x[1]["kabul"] / max(1, x[1]["soru"]))[:12]:
+        yaz("  " + ad, s)
+    print("  uydurma sayılı örnekler:")
+    for q, c, kotu in ornekler:
+        print(f"    > {q}\n      {c[:300]}\n      doğrulanmayan: {kotu}")
+    return {"hepsi": dict(top), "durum": {k: dict(v) for k, v in durum.items()}}
 
 
 def olc_serbest(dr, yol, n_kart=10, eslestir=True, tohum=0):
@@ -142,7 +203,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
     ap.add_argument("--sp", required=True)
-    ap.add_argument("--olc", help="sohbet test.jsonl: doğruluk ölçümü")
+    ap.add_argument("--olc", help="sohbet test.jsonl: doğruluk ölçümü (kod cevapları ve yeniden denemeler dahil)")
+    ap.add_argument("--olc_ham", help="sohbet test.jsonl: modelin kendi ilk cevabı (kod cevabı yok, yeniden deneme yok)")
     ap.add_argument("--n", type=int, default=300)
     ap.add_argument("--olc_serbest", help="sohbet test.jsonl: eğitimde geçmeyen sorularla 'soruyu yanıtladı mı' ölçümü")
     ap.add_argument("--n_kart", type=int, default=10)
@@ -153,6 +215,8 @@ def main():
     dr = Draugr(a.model, a.sp)
     if a.olc_serbest:
         olc_serbest(dr, a.olc_serbest, a.n_kart, not a.eslestirme_yok)
+    elif a.olc_ham:
+        olc_ham(dr, a.olc_ham, a.n)
     elif a.olc:
         olc(dr, a.olc, a.n)
     elif a.kart:
