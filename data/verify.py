@@ -19,14 +19,16 @@ def _parse(tok):
     t = tok.replace("−", "-")
     if re.fullmatch(r"-?0[.,]\d+", t):                           # 0,015 / 0.015: baştaki 0 binlik olamaz
         return [float(t.replace(",", "."))]
+    # 10.014 / 113.607: TR binlik ya da EN ondalık (3 ondalıklı koordinat). Bu kural TR binlik kuralından
+    # ÖNCE gelmeli: eskiden sonra geliyordu, hiç çalışmıyordu ve "113.607°" yalnız 113607 okunuyordu.
+    if re.fullmatch(r"-?\d{1,3}\.\d{3}", t):
+        return [float(t), float(t.replace(".", ""))]
     if re.fullmatch(r"-?\d{1,3}(?:\.\d{3})+(?:,\d+)?", t):      # 1.234,5 (TR)
         return [float(t.replace(".", "").replace(",", "."))]
     if re.fullmatch(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?", t):      # 1,234.5 (EN)
         return [float(t.replace(",", ""))]
     if "," in t:                                               # 0,45 (TR) ya da 1,234 (EN binlik)
         return [float(t.replace(",", ".")), float(t.replace(",", ""))]
-    if re.fullmatch(r"-?\d{1,3}\.\d{3}", t):                    # 10.014: TR binlik ya da EN ondalık
-        return [float(t), float(t.replace(".", ""))]
     return [float(t)]
 
 
@@ -138,6 +140,7 @@ if __name__ == "__main__":
     assert check_numbers("(ölçüm belirsizliği yüksek, ±%21); 9.704 katı, ≈ -5,14", b) == []
     assert check_numbers("about 5 times the Sun's light", b) == ["5"]
     assert check_numbers("Bize yaklaşıyor: saniyede 12,3 km", {"rv": -12.3}) == []
+    assert check_numbers("Right ascension 113.607°, declination 14.267°", {"ra": 113.6074, "dec": 14.2674}) == []
     g = {"derived": {"ly": 2510000, "mass_lhi": 457000000}}
     assert check_numbers("Kartta 0,0950 ışık yılı kadar uzakta.", {"age": 0.0836}) == ["0,0950"]
     assert check_numbers("[Fe/H] = 0,095", {"feh": 0.0952}) == []
