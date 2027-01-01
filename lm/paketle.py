@@ -88,14 +88,14 @@ def kaynak_paketle(yol, ad, cikti, havuz):
     return n
 
 
-def sohbet_paketle(klasor, cikti, havuz):
+def sohbet_paketle(klasor, cikti, havuz, ad="sohbet"):
     n = {}
     for bolum in ("train", "val", "test"):
         yol = os.path.join(klasor, bolum + ".jsonl")
         if not os.path.exists(yol):
             continue
-        ft = open(os.path.join(cikti, f"sohbet_{bolum}.bin"), "wb")
-        fm = open(os.path.join(cikti, f"sohbet_{bolum}.mask"), "wb")
+        ft = open(os.path.join(cikti, f"{ad}_{bolum}.bin"), "wb")
+        fm = open(os.path.join(cikti, f"{ad}_{bolum}.mask"), "wb")
         basl, kayma = [], 0
         with open(yol, encoding="utf-8") as fh:
             for t, m, b in havuz.imap(_sohbet, gruplar(fh, 1024), chunksize=1):
@@ -103,9 +103,9 @@ def sohbet_paketle(klasor, cikti, havuz):
                 basl.append(b + kayma)
                 kayma += len(t)
         ft.close(), fm.close()
-        np.concatenate(basl).tofile(os.path.join(cikti, f"sohbet_{bolum}.idx"))
+        (np.concatenate(basl) if basl else np.zeros(0, np.int64)).tofile(os.path.join(cikti, f"{ad}_{bolum}.idx"))
         n[bolum] = kayma
-        print(f"  sohbet {bolum}: {kayma / 1e6:.1f} M parça", flush=True)
+        print(f"  {ad} {bolum}: {kayma / 1e6:.1f} M parça", flush=True)
     return n
 
 
@@ -115,6 +115,9 @@ def main():
     ap.add_argument("--sohbet", default="", help="sohbet_verisi.py çıktısı; yalnız düz metin paketlenecekse boş")
     ap.add_argument("--sp", required=True)
     ap.add_argument("--cikti", required=True)
+    ap.add_argument("--sohbet_ek", action="append", default=[], metavar="AD=KLASOR",
+                    help="ek sohbet kaynağı (ör. sohbet_kart=out/sohbet_kart): AD_<bölüm>.bin/.mask/.idx; egit.py "
+                         "bunları kategori başına doğrulama kaybı için okur (ortak.SOHBET_DOGRULAMA_EK)")
     ap.add_argument("--isci", type=int, default=os.cpu_count())
     a = ap.parse_args()
     os.makedirs(a.cikti, exist_ok=True)
@@ -128,6 +131,9 @@ def main():
                 json.dump(meta, open(meta_yol, "w"), indent=1)
         if a.sohbet:
             meta["sohbet"] = sohbet_paketle(a.sohbet, a.cikti, havuz)
+        for ek in a.sohbet_ek:
+            ad, klasor = ek.split("=", 1)
+            meta[ad] = sohbet_paketle(klasor, a.cikti, havuz, ad)
     import hashlib
     import sentencepiece as spm
     sp = spm.SentencePieceProcessor(model_file=a.sp)
