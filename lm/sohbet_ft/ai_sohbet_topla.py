@@ -29,8 +29,25 @@ KAYNAK = {
     "ultrachat": [f"{HF}/HuggingFaceH4/ultrachat_200k/resolve/main/data/train_sft-0000{i}-of-00003-{h}.parquet"
                   for i, h in enumerate(["a3ecf92756993583", "0a1804bcb6ae68c6", "ee46ed25cfae92c6"])],
     "everyday": [f"{HF}/HuggingFaceTB/smoltalk/resolve/main/data/everyday-conversations/train-00000-of-00001.parquet"],
+    # 2. tur (milyar hedefi): açık lisanslı büyük kaynaklar
+    "ultrachat_tam": [f"{HF}/openbmb/UltraChat/resolve/main/train_{i}.jsonl" for i in range(10)],
+    "orca_odqa": [f"{HF}/microsoft/orca-agentinstruct-1M-v1/resolve/main/data/open_domain_qa-0000{i}-of-00002.parquet" for i in range(2)],
+    "openorca": [f"{HF}/Open-Orca/OpenOrca/resolve/main/1M-GPT4-Augmented.parquet",
+                 f"{HF}/Open-Orca/OpenOrca/resolve/main/3_5M-GPT3_5-Augmented.parquet"],
 }
-LISANS = {"wildchat": "ODC-BY (allenai/WildChat-4.8M)", "magpie": "Apache 2.0 (HuggingFaceTB/smoltalk smol-magpie-ultra)",
+# Llama lisanslı (modelin adı "Llama" ile başlamalı): yalnız --llama ile
+LLAMA_KAYNAK = {
+    "magpie_l31": [f"{HF}/Magpie-Align/Magpie-Llama-3.1-Pro-1M-v0.1/resolve/main/data/train-{i:05d}-of-00011.parquet" for i in range(11)],
+}
+MAGPIE_PRO_TUR = {"Information seeking", "Advice seeking", "Reasoning", "Brainstorming", "Planning"}
+# OpenOrca FLAN şablonları: bağlam/şık/görev kalıpları
+FLAN = re.compile(r"(?i)premise|hypothesis|\boptions\b|choose|select|pick|possible answers|answer the following|"
+                  r"context:|article:|passage|read the|title:|\bq:|translate|sentence \d|step[- ]by[- ]step|multi-choice|"
+                  r"what is the answer|write (?:a|an)|given the|extract|based on the|generate|review|sentiment|classify|"
+                  r"true or false|fill in|complete the|the answer to|question:|answer:|\bA:|summar|paragraph|\btext\b")
+LISANS = {"ultrachat_tam": "MIT (openbmb/UltraChat)", "orca_odqa": "CDLA-Permissive-2.0 (microsoft/orca-agentinstruct-1M-v1)",
+          "openorca": "MIT (Open-Orca/OpenOrca)", "magpie_l31": "Llama 3.1 Community License (Magpie-Align)",
+          "wildchat": "ODC-BY (allenai/WildChat-4.8M)", "magpie": "Apache 2.0 (HuggingFaceTB/smoltalk smol-magpie-ultra)",
           "ultrachat": "MIT (HuggingFaceH4/ultrachat_200k)", "everyday": "Apache 2.0 (HuggingFaceTB/smoltalk everyday-conversations)"}
 MAGPIE_TUR = {"information-seeking", "advice-seeking", "reasoning", "brainstorming", "planning"}
 
@@ -138,11 +155,17 @@ def zayif_acik(q):
 
 # ------------------------------------------------------------------ 1. çıkar
 def satirlar(kaynak, yol):
+    if kaynak == "ultrachat_tam":
+        for l in open(yol):
+            d = json.loads(l)["data"]
+            yield {"mesaj": [{"role": "user" if i % 2 == 0 else "assistant", "content": x} for i, x in enumerate(d)], "model": "gpt-3.5-turbo"}
+        return
     import pyarrow.parquet as pq
     f = pq.ParquetFile(yol)
     cols = {"wildchat": ["conversation_hash", "conversation", "language", "toxic", "redacted", "hashed_ip", "model"],
             "magpie": ["messages", "category", "quality"], "ultrachat": ["prompt_id", "messages"],
-            "everyday": ["messages"]}[kaynak]
+            "everyday": ["messages"], "orca_odqa": ["messages"], "openorca": ["question", "response"],
+            "magpie_l31": ["conversations", "task_category", "input_quality", "llama_guard_2", "language"]}[kaynak]
     cols = [c for c in cols if c in f.schema_arrow.names]
     for b in f.iter_batches(batch_size=2000, columns=cols):
         for r in b.to_pylist():
@@ -155,6 +178,19 @@ def satirlar(kaynak, yol):
                 if (r.get("quality") or "good") not in ("good", "excellent") or (r.get("category") or "") not in MAGPIE_TUR:
                     continue
                 yield {"mesaj": r["messages"], "model": "llama-3.1-405b-instruct", "alt": r.get("category")}
+            elif kaynak == "orca_odqa":
+                yield {"mesaj": [m for m in json.loads(r["messages"]) if m["role"] != "system" or m["content"].strip()], "model": "gpt-4"}
+            elif kaynak == "openorca":
+                q = (r["question"] or "").strip()
+                if len(q) > 300 or "\n" in q or FLAN.search(q):
+                    continue
+                yield {"mesaj": [{"role": "user", "content": q}, {"role": "assistant", "content": r["response"] or ""}], "model": "gpt-4/gpt-3.5"}
+            elif kaynak == "magpie_l31":
+                if r.get("task_category") not in MAGPIE_PRO_TUR or r.get("input_quality") not in ("good", "excellent") or \
+                        not str(r.get("llama_guard_2") or "safe").startswith("safe") or r.get("language") not in (None, "EN"):
+                    continue
+                yield {"mesaj": [{"role": "user" if c["from"] == "human" else "assistant", "content": c["value"]} for c in r["conversations"]],
+                       "model": "llama-3.1-70b-instruct"}
             else:
                 yield {"mesaj": r["messages"], "model": "gpt-3.5-turbo" if kaynak == "ultrachat" else "llama-3.1-70b-instruct"}
 
@@ -166,7 +202,7 @@ def cikar_is(args):
     if os.path.exists(cik):
         return ad, json.load(open(cik + ".say"))
     os.makedirs(os.path.dirname(cik), exist_ok=True)
-    yol = os.path.join("/kaggle/tmp" if os.path.isdir("/kaggle") else "/tmp", ad + ".parquet")
+    yol = os.path.join("/kaggle/tmp" if os.path.isdir("/kaggle") else "/tmp", ad + (".jsonl" if url.endswith(".jsonl") else ".parquet"))
     for i in range(6):
         if subprocess.run(["curl", "-sSfL", "--retry", "3", "-o", yol, url]).returncode == 0:
             break
@@ -306,7 +342,7 @@ def sec(klasor, tohum, a):
                                           "p_astro": round(pa, 3), "p_acik": round(po, 3), "parca": tok})
     # astronominin tamamı alınır; genel veri tek bütçe, yüksek p_acik önce, kaynak başına üst pay
     secilen, butce = [], a.genel_butce_M * 1e6
-    ust = {"wildchat": 0.65, "magpie": 0.6, "ultrachat": 0.25, "everyday": 0.03}
+    ust = defaultdict(lambda: 1.0, everyday=0.03)
     genel, top, ktop = [], 0, Counter()
     for (kay, tur), lst in sorted(havuz.items()):
         (secilen if tur == "astro" else genel).extend(lst)
@@ -365,10 +401,15 @@ def main():
     ap.add_argument("--kisi_sinir", type=int, default=40)
     ap.add_argument("--kisi_astro_sinir", type=int, default=6)
     ap.add_argument("--en_cok_parca", type=int, default=1900)
-    ap.add_argument("--genel_butce_M", type=float, default=150.0)
+    ap.add_argument("--genel_butce_M", type=float, default=3000.0)
+    ap.add_argument("--llama", action="store_true", help="Llama lisanslı Magpie setlerini de ekle")
+    ap.add_argument("--kaynaklar", default="", help="virgüllü liste; boşsa hepsi")
     a = ap.parse_args()
     isler = []
-    for kay, urls in KAYNAK.items():
+    kaynak = dict(KAYNAK, **(LLAMA_KAYNAK if a.llama else {}))
+    if a.kaynaklar:
+        kaynak = {k: v for k, v in kaynak.items() if k in a.kaynaklar.split(",")}
+    for kay, urls in kaynak.items():
         k = max(1, round(len(urls) * a.oran))
         isler += [(kay, u, a.cikti, i) for i, u in enumerate(urls[:k])]
     t0 = time.time()
