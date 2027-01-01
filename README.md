@@ -2,11 +2,11 @@
 
 <p align="center">
   Explains in plain language what is known about a star or a deep-sky object, using only measured values and naming the source of each.<br>
-  One of the three models of <b><a href="https://github.com/ufuksagcan927-star/LichSpec">LichSpec</a></b>.
+  One of the three models of <b><a href="https://github.com/ufuksagcan/LichSpec">LichSpec</a></b>.
 </p>
 
 <p align="center">
-  <a href="https://ufuksagcan927-star.github.io/LichSpec/">See it in the sky explorer</a> ·
+  <a href="https://ufuksagcan.github.io/LichSpec/">See it in the sky explorer</a> ·
   <a href="LICENSE">MIT licence</a>
 </p>
 
@@ -14,8 +14,8 @@
 
 LichSpec takes its names from the pulsar **Lich (PSR B1257+12)**, the first star found to host planets.
 **Draugr** is its innermost planet, PSR B1257+12 a (0.19 AU, 25 days). Its siblings are
-[Phobetor](https://github.com/ufuksagcan927-star/Phobetor) (finds and classifies objects in images) and
-[Poltergeist](https://github.com/ufuksagcan927-star/Poltergeist) (spectra → temperature, gravity, elements).
+[Phobetor](https://github.com/ufuksagcan/Phobetor) (finds and classifies objects in images) and
+[Poltergeist](https://github.com/ufuksagcan/Poltergeist) (spectra → temperature, gravity, elements).
 Draugr is the voice of the three: it turns their numbers, and the catalogues', into sentences.
 
 ![A LichSpec star card for Betelgeuse: Draugr's narration above the measured values and their sources](docs/star-card.jpg)

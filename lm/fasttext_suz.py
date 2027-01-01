@@ -40,6 +40,15 @@ WEB = {
     "en": dict(repo="HuggingFaceFW/fineweb-edu", yol="sample/100BT", kaynak="fineweb_edu", lisans="ODC-By 1.0"),
     "tr": dict(repo="HuggingFaceFW/fineweb-2", yol="data/tur_Latn/train", kaynak="fineweb_2", lisans="ODC-By 1.0"),
 }
+# İngilizce için tüm FineWeb-Edu'yu taramak: DRAUGR_WEB_EN_YOL=data (varsayılan: 100 milyar parçalık örnek).
+if os.environ.get("DRAUGR_WEB_EN_YOL"):
+    WEB["en"]["yol"] = os.environ["DRAUGR_WEB_EN_YOL"]
+# Başka bir İngilizce web kaynağı: DRAUGR_WEB_EN=finefineweb → m-a-p/FineFineWeb astronomy/ (jsonl, FineWeb'den
+# konuya göre ayrılmış; README'ye göre ~5,4B token; yaklaşık %30'u uzay sanayii/ürün sayfası, fastText ve sıkı
+# süzgeç bunları ayıklar).
+if os.environ.get("DRAUGR_WEB_EN") == "finefineweb":
+    WEB["en"] = dict(repo="m-a-p/FineFineWeb", yol="astronomy", kaynak="finefineweb_astro",
+                     lisans="Apache-2.0 (FineWeb ODC-By 1.0 türevi)")
 ANAHTAR = {"en": ASTRO_EN_RE, "tr": ASTRO_TR_RE}
 ASTROLOJI = {
     "en": [re.compile(p, re.I) for p in [r"horoscope", r"astrolog", r"zodiac sign", r"natal chart", r"birth chart",
@@ -221,16 +230,19 @@ def egit(a):
 
 def parke_listesi(dil, yerel=None):
     if yerel:
-        return sorted(glob.glob(os.path.join(yerel, "**", "*.parquet"), recursive=True))
+        return sorted(glob.glob(os.path.join(yerel, "**", "*.parquet"), recursive=True)
+                      + glob.glob(os.path.join(yerel, "**", "*.jsonl"), recursive=True))
     from huggingface_hub import HfApi
     w = WEB[dil]
     dosyalar = sorted(f.path for f in HfApi().list_repo_tree(w["repo"], path_in_repo=w["yol"], repo_type="dataset",
-                                                             recursive=True) if f.path.endswith(".parquet"))
+                                                             recursive=True) if f.path.endswith((".parquet", ".jsonl")))
     if not dosyalar:
         raise SystemExit(f"{w['repo']}/{w['yol']} altında parke dosyası bulunamadı; WEB sözlüğündeki yolu düzeltin.")
     # Sabit tohumla karıştır: farklı Common Crawl dökümlerinden çeşitlilik, derlem.py'nin web_tr için okuduğu
     # ilk dosyalarla daha az çakışma.
     random.Random(42).shuffle(dosyalar)
+    if os.environ.get("DRAUGR_TERS") == "1":  # ikinci oturum listeyi sondan tarar, ilkiyle çakışmaz
+        dosyalar.reverse()
     return dosyalar
 
 
@@ -260,13 +272,31 @@ def _dosya_isle(is_):
                     return sira, yol, {"hata": str(e)[:200]}
                 time.sleep(10 * (deneme + 1))
     ast = ASTROLOJI[dil]
+    from web_sikilik import sikilik
     sayi = {"belge": 0, "secilen": 0, "kelime": 0, "astroloji": 0}
-    hedef = os.path.join(parca_klasoru, f"{sira:05d}.jsonl.gz")
-    with gzip.open(hedef + ".tmp", "wt", encoding="utf-8", compresslevel=3) as fo:
+    hedef = os.path.join(parca_klasoru, f"{w['kaynak']}_{sira:05d}.jsonl.gz")
+
+    def gruplar():
+        if dosya.endswith(".jsonl"):
+            d = {"text": [], "url": []}
+            with open(dosya, encoding="utf-8") as fh:
+                for satir in fh:
+                    r = json.loads(satir)
+                    d["text"].append(r.get("text"))
+                    d["url"].append(r.get("url"))
+                    if len(d["text"]) == 4096:
+                        yield d
+                        d = {"text": [], "url": []}
+            if d["text"]:
+                yield d
+            return
         pf = pq.ParquetFile(dosya)
         sutunlar = [c for c in ("text", "url", "id") if c in pf.schema_arrow.names]
         for grup in pf.iter_batches(batch_size=4096, columns=sutunlar):
-            d = grup.to_pydict()
+            yield grup.to_pydict()
+
+    with gzip.open(hedef + ".tmp", "wt", encoding="utf-8", compresslevel=3) as fo:
+        for d in gruplar():
             for j, t in enumerate(d["text"]):
                 sayi["belge"] += 1
                 if not t or not yeterli_mi(t):
@@ -277,7 +307,14 @@ def _dosya_isle(is_):
                 if puan(ast, t) >= 2:
                     sayi["astroloji"] += 1
                     continue
-                kayit = {"text": t.strip(), "url": d["url"][j] if "url" in d else None, "skor": round(p, 4),
+                url = d["url"][j] if "url" in d else None
+                if dil == "en":
+                    neden, t2 = sikilik(t, url or "")
+                    if neden:
+                        sayi[neden] = sayi.get(neden, 0) + 1
+                        continue
+                    t = t2
+                kayit = {"text": t.strip(), "url": url, "skor": round(p, 4),
                          "kaynak": w["kaynak"], "lisans": w["lisans"], "dil": dil}
                 fo.write(json.dumps(kayit, ensure_ascii=False) + "\n")
                 sayi["secilen"] += 1
@@ -308,6 +345,11 @@ def suz(a):
     if toplam() >= a.hedef_kelime or not bekleyen:
         print("Hedefe ulaşılmış ya da taranacak dosya kalmamış.")
         return
+    # İşçiler başlamadan süzgeci burada bir kez yükle: fasttext kurulu değilse ya da model yoksa havuz sonsuza dek
+    # çöken işçi açmasın, hemen anlaşılır bir hatayla dursun.
+    if not os.path.exists(model_yolu):
+        raise SystemExit(f"Süzgeç yok: {model_yolu}. Önce 'ornek' ve 'egit' adımlarını çalıştırın.")
+    ft_yukle(model_yolu)
     gecici = a.gecici or os.path.join("/tmp", f"ft_parke_{dil}")
     isler = [(i, y, dil, a.esik, parca_klasoru, a.yerel, gecici) for i, y in bekleyen]
     t0, taranan = time.time(), 0
@@ -323,10 +365,15 @@ def suz(a):
             taranan += sayi["belge"]
             hiz = taranan / (time.time() - t0)
             print(f"  {os.path.basename(yol)}: {sayi['belge']:,} belge → {sayi['secilen']:,} astro "
-                  f"(%{100 * sayi['secilen'] / max(1, sayi['belge']):.2f}, {sayi['astroloji']} astroloji atıldı) | "
+                  f"(%{100 * sayi['secilen'] / max(1, sayi['belge']):.2f}, {sayi['astroloji']} astroloji atıldı; "
+                  f"sıkı süzgeç: {', '.join(f'{k} {v}' for k, v in sayi.items() if k not in ('belge', 'secilen', 'kelime', 'astroloji'))}) | "
                   f"toplam {toplam():,} kelime | {hiz:,.0f} belge/sn", flush=True)
             if toplam() >= a.hedef_kelime:
                 print("Hedef kelimeye ulaşıldı.", flush=True)
+                havuz.terminate()
+                break
+            if os.environ.get("DRAUGR_SURE_DK") and time.time() - t0 > 60 * float(os.environ["DRAUGR_SURE_DK"]):
+                print("Süre sınırına ulaşıldı; kalan dosyalar sonraki çalıştırmaya.", flush=True)
                 havuz.terminate()
                 break
     print(f"[{dil}] bitti: {toplam():,} kelime, {(time.time() - t0) / 60:.0f} dk", flush=True)
@@ -340,6 +387,26 @@ def _minhash(metin, num_perm):
     m = MinHash(num_perm=num_perm, seed=1)
     m.update_batch([" ".join(k[i:i + 5]).encode() for i in range(max(1, len(k) - 4))])
     return m
+
+
+_bir_dil, _bir_perm = "en", 64
+
+
+def _birlestir_isci(dil, num_perm):
+    global _bir_dil, _bir_perm
+    _bir_dil, _bir_perm = dil, num_perm
+
+
+def _birlestir_hazirla(satir):
+    """İşçide: satırı çöz, (İngilizcede) sıkı süzgeç, tam kopya anahtarı ve MinHash imzası."""
+    r = json.loads(satir)
+    if _bir_dil == "en":  # ilk toplamanın (eski_*) sayfaları da aynı sıkı süzgeçten geçsin
+        from web_sikilik import sikilik
+        neden, t2 = sikilik(r["text"], r.get("url") or "")
+        if neden:
+            return neden, None, None, None
+        r["text"] = t2
+    return "", r, anahtar(r["text"]), _minhash(r["text"], _bir_perm)
 
 
 def birlestir(a):
@@ -360,18 +427,21 @@ def birlestir(a):
             print(f"  {ad}: {i + 1:,} madde LSH'ye eklendi", flush=True)
     os.makedirs(a.cikti, exist_ok=True)
     hedef = os.path.join(a.cikti, f"web_{dil}_astro.jsonl.gz")
-    with gzip.open(hedef + ".tmp", "wt", encoding="utf-8", compresslevel=3) as fo:
+    # Ağır iş (sıkı süzgeç + MinHash imzası) işçi havuzunda paralel; LSH karşılaştırması sırayla ana süreçte.
+    from multiprocessing import Pool
+    with gzip.open(hedef + ".tmp", "wt", encoding="utf-8", compresslevel=3) as fo, \
+            Pool(a.isci, initializer=_birlestir_isci, initargs=(dil, a.num_perm)) as havuz:
         for p in parcalar:
             with gzip.open(p, "rt", encoding="utf-8") as fh:
-                for line in fh:
-                    r = json.loads(line)
+                for neden, r, k, m in havuz.imap(_birlestir_hazirla, fh, chunksize=256):
                     say["okunan"] += 1
-                    k = anahtar(r["text"])
+                    if neden:
+                        say["sikilik_" + neden] = say.get("sikilik_" + neden, 0) + 1
+                        continue
                     if k in gorulen:
                         say["birebir"] += 1
                         continue
                     gorulen.add(k)
-                    m = _minhash(r["text"], a.num_perm)
                     es = lsh.query(m)
                     if es:
                         say["viki_kopyasi" if any(e.startswith("v") for e in es) else "benzer"] += 1
@@ -432,6 +502,7 @@ def main():
     p.add_argument("--cikti", required=True, help="ham klasörü: web_<dil>_astro.jsonl.gz buraya yazılır")
     p.add_argument("--ham", default="", help="derlem.py çıktısı: Vikipedi kopyalarını atmak için")
     p.add_argument("--num_perm", type=int, default=64)
+    p.add_argument("--isci", type=int, default=os.cpu_count())
     p = ekle("gozden_gecir")
     p.add_argument("--dil", required=True, choices=["en", "tr"])
     p.add_argument("--esik", type=float, default=0.8)
