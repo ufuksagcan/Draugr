@@ -38,7 +38,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from model import GPT, Ayar  # noqa: E402
-from ortak import BOYLAR, ON_EGITIM_KARISIM, ON_LR, SOHBET_KARISIM  # noqa: E402
+from ortak import BOYLAR, ON_EGITIM_KARISIM, ON_LR, SOHBET_DOGRULAMA_EK, SOHBET_KARISIM  # noqa: E402
 
 CIKIS_BELLEK = 3   # GPU belleği yetmedi: daha küçük --batch ile yeniden çalıştır
 CIKIS_BOZUK = 4    # kayıp/gradyan bozuldu: kaydedilmedi, son iyi kayıt duruyor
@@ -54,10 +54,12 @@ class Veri:
             if w <= 0 or not os.path.exists(yol) or os.path.getsize(yol) < 2 * (blok + 2):
                 continue
             d = {"tok": np.memmap(yol, dtype=np.uint16, mode="r"), "w": w}
-            if ad == "sohbet" and maskeli_sohbet:
-                d["mask"] = np.memmap(os.path.join(klasor, f"sohbet_{bolum}.mask"), dtype=np.uint8, mode="r")
-                idx = np.fromfile(os.path.join(klasor, f"sohbet_{bolum}.idx"), dtype=np.int64)
+            if ad.startswith("sohbet") and maskeli_sohbet:   # sohbet ve kategori başına doğrulama (sohbet_kart…)
+                d["mask"] = np.memmap(os.path.join(klasor, f"{ad}_{bolum}.mask"), dtype=np.uint8, mode="r")
+                idx = np.fromfile(os.path.join(klasor, f"{ad}_{bolum}.idx"), dtype=np.int64)
                 d["idx"] = idx[idx < len(d["tok"]) - blok - 1]
+                if not len(d["idx"]):
+                    continue
             self.k[ad] = d
         if not self.k:
             raise SystemExit(f"{klasor} içinde {bolum} verisi bulunamadı (önce paketle.py)")
@@ -328,8 +330,11 @@ def main():
     else:
         karisim = ON_EGITIM_KARISIM if a.asama == "on" else SOHBET_KARISIM
         egitim = Veri(a.veri, karisim, "train", ayar.blok, a.asama == "sohbet", rng, a.toplam_token, a.en_cok_tekrar)
-        dogrulama = Veri(a.veri, karisim, "val", ayar.blok, a.asama == "sohbet", np.random.default_rng(0))
-        veri_imza = None
+        # doğrulama: eğitim kaynakları + sohbette kategori başına kayıp (kart / astronomi / genel; paketle --sohbet_ek)
+        dk = {**karisim, **({ad: 1.0 for ad in SOHBET_DOGRULAMA_EK} if a.asama == "sohbet" else {})}
+        dogrulama = Veri(a.veri, dk, "val", ayar.blok, a.asama == "sohbet", np.random.default_rng(0))
+        # devam ederken veri değişmişse (Kaggle çekirdeğinin yeni sürümü, başka temizlik ayarı) dur: çıkış kodu 5
+        veri_imza = {"kaynak": {ad: int(len(d["tok"])) for ad, d in egitim.k.items()}, "sp_md5": meta.get("_sp_md5")}
         print("kaynak payları:", {k: round(float(p), 3) for k, p in zip(egitim.adlar, egitim.p)})
 
     birikim = max(1, round(a.yigin_token / (a.batch * ayar.blok)))
@@ -360,7 +365,8 @@ def main():
                              f"--yigin_token ve --batch'i ilk çalıştırmadaki gibi ver")
         if d.get("veri_imza") and d["veri_imza"] != veri_imza:
             print(f"{yol} başka bir veriyle (ya da sözlükle) başlamış.\n  kayıttaki: {d['veri_imza']}\n  şimdiki:  {veri_imza}")
-            print("Aynı Kaggle sürümünü ve --haric ayarını kullan ya da yeni bir --cikti ile baştan başla.")
+            print("Aynı Kaggle sürümünü ve aynı ayarları (--haric; sohbette temizlik ayarları) kullan ya da yeni bir "
+                  "--cikti ile baştan başla.")
             sys.exit(CIKIS_VERI)
         model.load_state_dict(d["model"])
         opt.load_state_dict(d["opt"])
@@ -392,23 +398,28 @@ def main():
                 "sira": egitim.durum() if dogal else None}
 
     @torch.no_grad()
-    def degerlendir(n=20):
+    def degerlendir(n=20, ag=None):
+        ag = ag or calis
         model.eval()
         if dogal:
             out, genel = dogrulama.olc(model, oto, cihaz, a.batch)
             model.train()
             return out, genel
+        # Her ölçüm aynı pencerelerde (eskiden her seferinde başka rastgele pencereler: eğri gürültülüydü)
+        dogrulama.rng = np.random.default_rng(0)
         out = {}
         for ad in dogrulama.adlar:
             ks = []
             for _ in range(max(1, n // 2)):
                 x, y, m = dogrulama.yigin(min(a.batch, 16), cihaz, ad)
                 with oto:
-                    _, k = calis(x, y, m)
+                    _, k = ag(x, y, m)
                 ks.append(k.item())
             out[ad] = round(float(np.mean(ks)), 4)
         model.train()
-        return out, round(float(np.mean(list(out.values()))), 4)
+        # "genel": yalnız eğitimdeki kaynakların ortalaması (kategori başına kayıplar sohbetin içinde zaten var)
+        ana = [out[x] for x in dogrulama.adlar if x in egitim.k] or list(out.values())
+        return out, round(float(np.mean(ana)), 4)
 
     def bir_adim():
         kayip_top = torch.zeros((), device=cihaz)
@@ -436,6 +447,12 @@ def main():
     t_basla = t_kayit = time.time()
     olcum_t0, olcum_adim0, ilk_adim = None, adim, adim
     ust_uste_bozuk = 0
+    if adim == 0 and a.baslangic and not a.olcum:
+        # Başlangıç ölçümü: ön eğitim ağırlıklarının kaybı. astro_on'un buradan ne kadar yükseldiği = unutma.
+        dk0, ort0 = degerlendir(ag=model)
+        print(f"  başlangıç doğrulama kaybı (adım 0): genel {ort0:.4f} | {dk0}", flush=True)
+        gunluk.write(json.dumps({"adim": 0, "dogrulama": dk0, "genel": ort0}) + "\n")
+        gunluk.flush()
     model.train()
     try:
         while adim < toplam_adim:
