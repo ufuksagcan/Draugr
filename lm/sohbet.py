@@ -10,6 +10,7 @@ uydurma sayı hiç gösterilmez.
 """
 import argparse
 import json
+from collections import Counter
 import os
 import random
 import re
@@ -23,7 +24,7 @@ sys.path.insert(0, os.path.join(KOK, "..", "data"))
 from model import GPT, Ayar  # noqa: E402
 from ortak import CEVAP, KART, SON, SORU  # noqa: E402
 from verify import check_numbers  # noqa: E402
-from denetim import dil, konu_disi, sorunlar  # noqa: E402
+from denetim import dil, konu_disi, ozet_duzelt, sorunlar  # noqa: E402
 import soru_eslestir as SE  # noqa: E402
 
 
@@ -53,13 +54,19 @@ class Draugr:
             ids += self.sp.encode(f"{SORU}{q}\n{CEVAP}") + self.sp.encode(f"{c}{SON}") + self.sp.encode("\n")
         return ids + self.sp.encode(f"{SORU}{soru}\n{CEVAP}")
 
-    def cevapla(self, kart, soru, gecmis=(), deneme=4, sicaklik=0.0, anlatim=None, eslestir=True):
+    @staticmethod
+    def nedenler(c, soru, facts, esitte="tr"):
+        """Cevabın denetimden geçmeme nedenleri (boş = geçti)."""
+        b = check_numbers(c, facts, sabit())
+        return ([f"kartta olmayan sayı: {', '.join(b)}"] if b else []) + sorunlar(c, soru, facts, esitte)
+
+    def cevapla(self, kart, soru, gecmis=(), deneme=4, sicaklik=0.0, esitte="tr", anlatim=None, eslestir=True):
         """kart: modelin gördüğü kart (JSON dizesi); anlatim: kartın doğrulanmış şablon anlatımı (varsa, yedek cevap
         için). Döner: (cevap, doğrulandı_mı, deneme_sayısı)."""
         facts = json.loads(kart)
-        d = dil(soru)
+        d = dil(soru, esitte)
         ad = SE.niyet(soru) if eslestir else None
-        hazir = None if ad else konu_disi(soru)
+        hazir = None if ad else konu_disi(soru, gecmis=bool(gecmis), esitte=esitte)
         if hazir:  # selam ya da yıldızla ilgisiz soru: model çalıştırılmaz
             return hazir, True, 0
         # Niyeti açık soru: cevabı kod verir, kartın doğrulanmış anlatımındaki ilgili cümle (model çalışmaz)
@@ -70,8 +77,8 @@ class Draugr:
         model_sorusu = SE.kalip(ad, d) if ad else soru
         onek = self.onek(kart, gecmis, model_sorusu)
         for i in range(deneme):
-            c = self._uret(onek, sicaklik if i == 0 else max(sicaklik, 0.7))
-            if (self.bitti and not check_numbers(c, facts) and not sorunlar(c, soru, facts)
+            c = ozet_duzelt(self._uret(onek, sicaklik if i == 0 else max(sicaklik, 0.7)), facts)
+            if (self.bitti and not self.nedenler(c, soru, facts, esitte)
                     and SE.konuya_uygun(ad, c) and not SE.dokum_mu(c, soru)):
                 return c, True, i + 1
         yedek = SE.ilgili_cumleler(ad, anlatim)
@@ -81,19 +88,40 @@ class Draugr:
                 "I couldn't produce an answer that the card supports."), False, deneme
 
 
+def sabit():
+    """Şablonların kullandığı sabitler (Voyager hızı, Güneş'in sıcaklığı…): eğitim verisi bunlarla doğrulandı."""
+    import sohbet2
+    return sohbet2.SABIT
+
+
 def sayilar(t):
     return set(re.findall(r"\d+(?:[.,]\d+)*", t))
 
 
-def olc(dr, yol, n, tohum=0):
+def olc(dr, yol, n, tohum=0, hatalar=None):
     satirlar = open(yol, encoding="utf-8").read().splitlines()
     random.Random(tohum).shuffle(satirlar)
     sonuc = {"soru": 0, "ilk_denemede_dogrulandi": 0, "dogrulandi": 0, "birebir": 0, "sayilar_tam": 0}
+    konu_say, konu_hata, neden_say = Counter(), Counter(), Counter()
+    fh = open(hatalar, "w", encoding="utf-8") if hatalar else None
     for line in satirlar[:n]:
         r = json.loads(line)
         gecmis = []
         for m in r["mesajlar"]:
-            c, ok, k = dr.cevapla(r["kart"], m["soru"], gecmis)
+            c, ok, k = dr.cevapla(r["kart"], m["soru"], gecmis, esitte=r.get("dil", "tr"))
+            konu = f'{r.get("tur", "?")}:{m.get("konu", "?")}'
+            konu_say[konu] += 1
+            if not (ok and k <= 1):
+                konu_hata[konu] += 1
+                # ilk deneme (sıcaklık 0, aynı çıktı) ve denetimden geçmeme nedenleri
+                ilk = dr._uret(dr.onek(r["kart"], gecmis, m["soru"]), 0.0)
+                ned = dr.nedenler(ilk, m["soru"], json.loads(r["kart"]), r.get("dil", "tr"))
+                for x in ned:
+                    neden_say[x.split(":")[0]] += 1
+                if fh:
+                    fh.write(json.dumps({"id": r.get("id"), "konu": konu, "soru": m["soru"], "beklenen": m["cevap"],
+                                         "ilk": ilk, "nedenler": ned, "son": c, "gecti": ok, "kart": r["kart"]},
+                                        ensure_ascii=False) + "\n")
             sonuc["soru"] += 1
             sonuc["dogrulandi"] += ok
             sonuc["ilk_denemede_dogrulandi"] += ok and k == 1
@@ -106,6 +134,12 @@ def olc(dr, yol, n, tohum=0):
     print(f"  uydurmasız cevap (yeniden denemeyle): %{100 * sonuc['dogrulandi'] / s:.1f}")
     print(f"  doğru sayıların hepsini veren cevap: %{100 * sonuc['sayilar_tam'] / s:.1f}")
     print(f"  şablon cevapla birebir aynı: %{100 * sonuc['birebir'] / s:.1f}")
+    print("İlk denemede geçmeyenlerin nedenleri:", dict(neden_say.most_common()))
+    print("En çok düşen konular (düşen / toplam):")
+    for konu, h in konu_hata.most_common(25):
+        print(f"  {konu}: {h} / {konu_say[konu]}")
+    if fh:
+        fh.close()
     return sonuc
 
 
@@ -144,6 +178,7 @@ def main():
     ap.add_argument("--sp", required=True)
     ap.add_argument("--olc", help="sohbet test.jsonl: doğruluk ölçümü")
     ap.add_argument("--n", type=int, default=300)
+    ap.add_argument("--hatalar", help="ölçümde ilk denemede geçmeyen cevaplar buraya (jsonl)")
     ap.add_argument("--olc_serbest", help="sohbet test.jsonl: eğitimde geçmeyen sorularla 'soruyu yanıtladı mı' ölçümü")
     ap.add_argument("--n_kart", type=int, default=10)
     ap.add_argument("--eslestirme_yok", action="store_true", help="soru eşleştirmeyi kapat (karşılaştırma için)")
@@ -154,7 +189,7 @@ def main():
     if a.olc_serbest:
         olc_serbest(dr, a.olc_serbest, a.n_kart, not a.eslestirme_yok)
     elif a.olc:
-        olc(dr, a.olc, a.n)
+        olc(dr, a.olc, a.n, hatalar=a.hatalar)
     elif a.kart:
         if a.soru:
             print(dr.cevapla(a.kart, a.soru)[0])

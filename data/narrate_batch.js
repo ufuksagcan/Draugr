@@ -34,7 +34,7 @@ function facts(s, d) {
   if (s._spec_skip) f.spec_dropped = s._spec_skip.why;   // GSP-Spec atıldı: "fixed" ya da "edge"
   const dv = {
     dist_pc: r(d.dist_pc, 4), dist_ly: r(d.dist_ly, 4), dist_err_pct: r(d.dist_err_pct, 3), dist_uncertain: d.dist_uncertain || undefined,
-    absmag: r(d.absmag, 4), lum_v_sun: r(d.lum_sun, 4), teff: r(d.teff, 5), teff_from_colour: d.teff_est || undefined,
+    absmag: r(d.absmag, 4), lum_v_sun: r(d.lum_sun, 4), teff: r(d.teff, 5), teff_from_colour: (d.teff_est && !d.teff_sp) || undefined, teff_from_sp: d.teff_sp || undefined,
     cls: d.cls || undefined, cls_from_teff: d.cls_est || undefined, lum_class: d.lum ? d.lum.code : undefined,
     lum_class_from_logg: d.lum && d.lum.logg ? true : undefined, mh: r(d.mh, 3), X: r(d.X, 3), Y: r(d.Y, 3), Z: r(d.Z, 3),
   };
@@ -57,14 +57,26 @@ function pair(id, stratum, card, extra) {
 const [cardsPath, brightPath] = process.argv.slice(2);
 let n = 0;
 const w = (o) => { process.stdout.write(JSON.stringify(o) + "\n"); n++; };
-if (cardsPath) {
+if (cardsPath === "--facts") {
+  // Yeniden anlatım: önceki çıktının satırları ({id, stratum, facts}), örneğin lm/zengin.py takımyıldız ekledikten sonra.
+  for (const line of fs.readFileSync(brightPath, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    const c = JSON.parse(line);
+    const s = { ...c.facts };
+    for (const k of ["derived", "origin", "spec_dropped"]) delete s[k];
+    if (c.facts.origin === "gaia_dr3") s._origin = "gaia";
+    const o = pair(c.id, c.stratum, s, c.extra);
+    if (c.facts.spec_dropped) o.facts.spec_dropped = c.facts.spec_dropped;
+    w(o);
+  }
+} else if (cardsPath) {
   for (const line of fs.readFileSync(cardsPath, "utf8").split("\n")) {
     if (!line.trim()) continue;
     const c = JSON.parse(line);
     w(pair(c.id, c.stratum, c.card, c.extra));
   }
 }
-if (brightPath) {
+if (brightPath && cardsPath !== "--facts") {
   const B = JSON.parse(fs.readFileSync(brightPath, "utf8"));
   const rows = (cols, arr, origin) => arr.map((a) => {
     const s = {};

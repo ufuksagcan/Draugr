@@ -10,6 +10,7 @@ değerler, her değerin kaynağı, türetilenlerin işaretlenmesi, şüpheli öl
 |---|---|
 | `collect_gaia.py` | Gaia DR3'ten (ESA arşivi, ADQL) 12 katmanlı, tüm gökyüzüne yayılmış ~37 bin yıldız çeker ve sitedeki yıldız kartı alanlarına çevirir. |
 | `narrate_batch.js` | Her kart için `src/draugr.js`'in kendisiyle Türkçe ve İngilizce şablon anlatımı ve modelin girdisi `facts`'i yazar. LichSpec'in parlak/adlı yıldız kataloğu (`bright_stars.json`, ~15,5 bin) da eklenir. |
+| `narrate_deep.js` | LichSpec'in derin gök (OpenNGC, Green 2019 SNR, Barnard, Sharpless…) ve kompakt cisim (ATNF pulsarları, McGill magnetarları, BlackCAT/WATCHDOG kara delikleri) kataloglarındaki her cisim için sitedeki TR/EN anlatımı ve modelin girdisini (`facts`: katalog alanları, türetilen değerler, anılan kaynaklar) yazar. `node data/narrate_deep.js <LichSpec>/web/js/deepsky.js <LichSpec>/web/data > kartlar.jsonl` |
 | `split.py` | Kimliğe göre sabit train / val / test (%90 / %5 / %5). |
 | `verify.py` | Uydurma sayı denetimi: bir metindeki her sayı girdide var mı? Şablon anlatımların tamamı geçiyor; dil modelinin yazdıkları bununla süzülür. |
 | `kaggle/draugr_veri.ipynb` | Hepsini Kaggle'da çalıştırır; GPU varsa açık bir dil modeliyle serbest anlatım üretip `verify.py`'den geçirir. |

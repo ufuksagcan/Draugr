@@ -86,6 +86,20 @@
     if (bv == null || !isFinite(bv) || bv < -0.4 || bv > 2.2) return null;
     return 4600 * (1 / (0.92 * bv + 1.7) + 1 / (0.92 * bv + 0.62));
   }
+  /** O ve B tipi yıldızlarda tayf alt türünden yüzey sıcaklığı (Pecaut & Mamajek 2013, anakol tablosu).
+   *  Renk (B−V, BP−RP) ~15.000 K üstünde doyar; Gaia'nın RVS ve fotometri modelleri de bu yıldızlarda sıcaklığı
+   *  çok düşük verir (Spica'ya 14.500 K gibi). Bu yüzden sıcak yıldızlarda tayf türü esas alınır. */
+  const SP_TEFF = { O: [[3, 44900], [4, 42900], [5, 41400], [6, 39500], [7, 37100], [8, 35100], [9, 33300], [9.5, 31900]],
+    B: [[0, 31400], [0.5, 29000], [1, 26000], [1.5, 24500], [2, 20600], [2.5, 18500], [3, 17000], [4, 16400], [5, 15700],
+      [6, 14500], [7, 14000], [8, 12300], [9, 10700], [9.5, 10400]] };
+  function teffFromSpType(sp) {
+    const m = (sp || "").trim().match(/^([OB])(\d(?:\.\d)?)?/);
+    if (!m) return null;
+    const t = SP_TEFF[m[1]], x = m[2] != null ? +m[2] : (m[1] === "O" ? 7 : 5);
+    let best = t[0];
+    for (const r of t) if (Math.abs(r[0] - x) < Math.abs(best[0] - x)) best = r;
+    return best[1];
+  }
   function classFromTeff(t) {
     if (!t) return null;
     if (t >= 30000) return "O";
@@ -165,8 +179,14 @@
     else if (s.bprp != null && s.bprp > 0.39 && s.bprp < 1.5 && !s.dusty) {   // dusty: rengi kendi tozundan
       const C = s.bprp;
       d.teff = 5040 / (0.4929 + 0.5092 * C - 0.0353 * C * C); d.teff_est = true;
-      d.src.teff = L("BP−RP renginden tahmin (toz ihmal)", "estimated from the BP−RP colour (dust ignored)");
+      d.src.teff = L("BP−RP renginden tahmin, toz ihmal", "estimated from the BP−RP colour, dust ignored");
     }
+    const spTeff = teffFromSpType(s.sp);
+    if (spTeff && (!d.teff || d.teff < 0.8 * spTeff)) {
+      d.teff = spTeff; d.teff_est = true; d.teff_sp = true;
+      d.src.teff = L("tayf türünden tahmin; renk ve Gaia modelleri bu kadar sıcak yıldızlarda güvenilmez",
+        "estimated from the spectral type; colour and Gaia's models are unreliable for stars this hot");
+    } else if (sp.cls === "W" && d.teff_est) { d.teff = null; d.teff_est = false; delete d.src.teff; }
 
     // Işınım sınıfı tayf türünde yoksa ölçülen yüzey çekiminden (log g) kaba sınıf
     const logg = s.logg_s ?? s.logg;
@@ -184,7 +204,7 @@
 
     // Metal bolluğu: GSP-Spec > GSP-Phot
     if (s.mh_s != null) { d.mh = s.mh_s; d.src.mh = RVS; }
-    else if (s.mh != null) { d.mh = s.mh; d.src.mh = L("Gaia DR3 fotometri (kaba)", "Gaia DR3 photometry (rough)"); }
+    else if (s.mh != null) { d.mh = s.mh; d.src.mh = L("Gaia DR3 fotometri, kaba", "Gaia DR3 photometry, rough"); }
     if (d.mh != null) {
       d.Z = Math.min(0.08, Z_SUN * Math.pow(10, d.mh));
       d.Y = 0.2485 + 1.4 * d.Z; // helyum zenginleşme ilişkisi (dY/dZ ≈ 1.4)
@@ -528,5 +548,5 @@
     return p;
   }
 
-  global.Draugr = { derive, cleanSpec, narrate, narrateDeep, narrateCompact, title, fmt, fmtInt, fmtDist, LINES, CLASS_INFO, bvColor, teffFromBV, CON_TR, CON_EN, CON_NAME, starKind, article: art };
+  global.Draugr = { derive, cleanSpec, narrate, narrateDeep, narrateCompact, title, fmt, fmtInt, fmtDist, LINES, CLASS_INFO, bvColor, teffFromBV, teffFromSpType, CON_TR, CON_EN, CON_NAME, starKind, article: art };
 })(window);

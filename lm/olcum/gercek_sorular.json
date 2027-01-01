@@ -1,0 +1,21 @@
+{
+ "_aciklama": "Eğitim kalıplarından üretilmemiş, elle yazılmış gerçek kullanıcı tarzı sorular (UFUK'un sitede denediği konuşma dahil). Konu: beklenen cevap konusu.",
+ "tr": {
+  "uzaklik": ["uzaklığını söyle", "uzaklığı ne kadar", "sadece uzaklığını sordum", "bize uzaklığı kaç", "kaç ışık yılı ötede", "buraya mesafesi ne", "dünyaya uzaklığı", "ne kadar uzakta bu", "uzaklık?", "mesafesini söyler misin"],
+  "parlaklik": ["parlaklığını söyle", "kaç kadir parlaklığı", "parlaklığı ne kadar", "ne kadar parlak görünüyor", "kadiri kaç"],
+  "sicaklik": ["sıcaklığını söyle", "sıcaklığı kaç", "kaç derece bu yıldız", "yüzeyi kaç kelvin", "ne kadar sıcak bu"],
+  "tur": ["tayf türünü söyle", "tayf sınıfı ne", "hangi tip yıldız bu", "rengi ne", "spektral tipi ne"],
+  "takimyildiz": ["hangi takımyıldızda", "takımyıldızını söyle", "gökyüzünde nerede bunu bulurum", "hangi takımyıldıza ait"],
+  "isinim": ["ışınım gücünü söyle", "güneşten kaç kat fazla ışık saçıyor", "ışınımı ne kadar"],
+  "anlat": ["bu yıldızı anlat", "bana bu yıldızdan bahset", "her şeyi anlat", "özetle"]
+ },
+ "en": {
+  "uzaklik": ["tell me its distance", "distance?", "how far is it", "just the distance please", "how many light years away"],
+  "parlaklik": ["what's its magnitude", "how bright is it"],
+  "sicaklik": ["what's the temperature", "how hot is this star"],
+  "tur": ["spectral type?", "what type of star"],
+  "takimyildiz": ["which constellation", "where is it in the sky"],
+  "anlat": ["tell me about this star", "describe it"]
+ },
+ "konusma": [["kordinatlarını söylesene", "uzaklığını söyele", "sadece uzaklığını sordum", "Ne kadar uzak?", "uzaklığı ne kadar"]]
+}

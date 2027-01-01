@@ -294,6 +294,7 @@ def main():
     ap.add_argument("--birim_saat", type=float, default=5.4, help="kestirim için GPU'nun saatlik Colab birimi (0 = yazma)")
     ap.add_argument("--olcum", type=int, default=0, help="yalnızca hız ölçümü: bu kadar adım koş, kestirimi yaz, çık")
     ap.add_argument("--en_cok_tekrar", type=float, default=4.0, help="ortak karışım: bir kaynağın en çok kaç kez görüleceği")
+    ap.add_argument("--blok", type=int, default=0, help="bağlam uzunluğu (0 = boyun varsayılanı); RoPE kaydedilmez, ön eğitim 1024 ile yapılmış olsa da sohbet aşaması daha uzun bağlamla sürdürülebilir")
     ap.add_argument("--bozuk_sinir", type=int, default=20, help="arka arkaya bu kadar bozuk adımda dur")
     ap.add_argument("--tohum", type=int, default=1337)
     a = ap.parse_args()
@@ -306,7 +307,7 @@ def main():
         raise SystemExit("--karisim dogal yalnızca ön eğitim (--asama on) için")
     os.makedirs(a.cikti, exist_ok=True)
     meta = json.load(open(os.path.join(a.veri, "meta.json")))
-    ayar = Ayar(sozluk=meta["_sozluk"], **BOYLAR[a.boy])
+    ayar = Ayar(sozluk=meta["_sozluk"], **{**BOYLAR[a.boy], **({"blok": a.blok} if a.blok else {})})
     torch.manual_seed(a.tohum)
     rng = np.random.default_rng(a.tohum)
 
