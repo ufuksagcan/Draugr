@@ -16,7 +16,8 @@ Neden gerekli (1 Oca 2027 incelemesi):
      denetlenir: doğrulanmayan ya da "≈"/"calculated" işaretli (hesaplanmış) parantez ve cümleler atılır, ilk cümle
      yan cümlesinden kısaltılabilir; asıl cevabı kurtarılamayan tur alınmaz. Sabit eşikler ("hatası değerin
      %20'sinden büyük") sayısız yazılır, 1 milyar yıldan genç yaş "0.46 billion", "Güneş'ten 244 K serin" "Güneş'ten
-     (5.772 K) serin" biçimine çevrilir.
+     (5.772 K) serin" biçimine çevrilir. Kartta yarıçap/ışınım gücü varken "log g yok, cüce mi dev mi söyleyemem"
+     diyen turlar da alınmaz (kartı okumamayı öğretir).
   2. 1B toplamanın ~%82'si çoktan seçmeli sorular, ~%67'si "\\boxed{B}" biçiminde cevap, çoğu **kalın** yazılı.
      \\boxed{…} açılır (yalnız kutudan oluşan son satır, gövde sonucu söylemiyorsa "The answer is B." olur),
      markdown işaretleri atılır (eski kart setindeki "markdown'sız" kuralı gibi).
@@ -142,6 +143,14 @@ def _ilk_cumle_onar(c, f):
 # luminosity is 14.3 times the Sun's. This is only a distance estimate…" — yaşanabilir bölge sorusuna); yalnız
 # doğrulanan turları almak da bu sorulara sadece "kartta yok" cevaplarını bırakıyordu (kartta değer varken de
 # "yok" demeyi öğretirdi).
+
+
+def celiskili_eksik(cevap, f, konu):
+    """"Kartta log g yok, cüce mi dev mi söyleyemem" cevabı kartta yarıçap ya da ışınım gücü varken çelişkili (cevap
+    kendisi "ya da gerçek ışınım gücünden" diyor; ör. yarıçap 25 Güneş, ışınım 244 Güneş): kartı okumamayı öğretir."""
+    if konu not in ("dev_mi", "evre") or not re.search(r"no surface gravity|log g\)? yok|yüzey çekimi yok", cevap):
+        return False
+    return bool(f.get("rad") or f.get("lumf") or (f.get("derived") or {}).get("lum_class"))
 
 
 def kart_cevap_temizle(cevap, f, konu=None):
@@ -278,6 +287,10 @@ def satir_temizle(r, say, onbellek):
                 if m.get("konu") in HESAP_KONULARI:
                     say["kart_tur_atildi"] += 1
                     say[f"kart_atildi_hesap:{m['konu']}"] += 1
+                    continue
+                if celiskili_eksik(m["cevap"], f, m.get("konu")):
+                    say["kart_tur_atildi"] += 1
+                    say["kart_atildi_celiskili_eksik"] += 1
                     continue
                 c = kart_cevap_temizle(m["cevap"], f, m.get("konu"))
                 if c is None:
