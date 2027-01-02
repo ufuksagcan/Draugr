@@ -36,12 +36,14 @@ KAYNAK = {
                  f"{HF}/Open-Orca/OpenOrca/resolve/main/3_5M-GPT3_5-Augmented.parquet"],
     # Magpie, Qwen cevaplı (ad şartı yok): 2.5-72B "Built with Qwen" notu ister, Qwen2-7B Apache 2.0
     "magpie_q25": [f"{HF}/Magpie-Align/Magpie-Qwen2.5-Pro-1M-v0.1/resolve/main/data/train-{i:05d}-of-00016.parquet" for i in range(16)],
+    "orca_fermi": [f"{HF}/microsoft/orca-agentinstruct-1M-v1/resolve/main/data/fermi-00000-of-00001.parquet"],
     "magpie_q2air": [f"{HF}/Magpie-Align/Magpie-Qwen2-Air-3M-v0.1/resolve/main/data/train-{i:05d}-of-00028.parquet" for i in range(28)],
 }
 # Llama lisanslı (modelin adı "Llama" ile başlamalı): yalnız --llama ile
 LLAMA_KAYNAK = {
     "magpie_l31": [f"{HF}/Magpie-Align/Magpie-Llama-3.1-Pro-1M-v0.1/resolve/main/data/train-{i:05d}-of-00011.parquet" for i in range(11)],
 }
+ASTRO_KIP = False  # --yalniz_astro: yalnız astronomi adayı (anahtar kelimeli) yazılır, kategori süzgeçleri gevşer
 MAGPIE_PRO_TUR = {"Information seeking", "Advice seeking", "Reasoning", "Brainstorming", "Planning"}
 # OpenOrca FLAN şablonları: bağlam/şık/görev kalıpları
 FLAN = re.compile(r"(?i)premise|hypothesis|\boptions\b|choose|select|pick|possible answers|answer the following|"
@@ -52,6 +54,7 @@ FLAN = re.compile(r"(?i)premise|hypothesis|\boptions\b|choose|select|pick|possib
                   r"stream of consciousness|does the sentence|is the statement|final exam|question \d|explain your|justify|rationale|"
                   r"\?\?|\.\.\.|is \"|does \"|yes or no|\bclaim\b|a good answer|how would you|what might|what could be|[^\x00-\x7f]")
 LISANS = {"ultrachat_tam": "MIT (openbmb/UltraChat)", "orca_odqa": "CDLA-Permissive-2.0 (microsoft/orca-agentinstruct-1M-v1)",
+          "orca_fermi": "CDLA-Permissive-2.0 (microsoft/orca-agentinstruct-1M-v1)",
           "openorca": "MIT (Open-Orca/OpenOrca)", "magpie_l31": "Llama 3.1 Community License (Magpie-Align)",
           "magpie_q25": "Qwen License (Qwen2.5-72B-Instruct cevapları; 'Built with Qwen' notu)", "magpie_q2air": "Apache 2.0 (Qwen2-7B-Instruct cevapları)",
           "wildchat": "ODC-BY (allenai/WildChat-4.8M)", "magpie": "Apache 2.0 (HuggingFaceTB/smoltalk smol-magpie-ultra)",
@@ -186,9 +189,10 @@ def satirlar(kaynak, yol):
     f = pq.ParquetFile(yol)
     cols = {"wildchat": ["conversation_hash", "conversation", "language", "toxic", "redacted", "hashed_ip", "model"],
             "magpie": ["messages", "category", "quality"], "ultrachat": ["prompt_id", "messages"],
-            "everyday": ["messages"], "orca_odqa": ["messages"], "openorca": ["question", "response"],
+            "everyday": ["messages"], "orca_odqa": ["messages"], "orca_fermi": ["messages"], "openorca": ["question", "response"],
             "magpie_q25": ["conversations", "task_category", "input_quality", "llama_guard_2", "language"],
-            "magpie_q2air": ["conversations", "task_category", "input_quality", "llama_guard_2", "language"],
+            "orca_fermi": [f"{HF}/microsoft/orca-agentinstruct-1M-v1/resolve/main/data/fermi-00000-of-00001.parquet"],
+    "magpie_q2air": ["conversations", "task_category", "input_quality", "llama_guard_2", "language"],
             "magpie_l31": ["conversations", "task_category", "input_quality", "llama_guard_2", "language"]}[kaynak]
     cols = [c for c in cols if c in f.schema_arrow.names]
     for b in f.iter_batches(batch_size=2000, columns=cols):
@@ -202,15 +206,17 @@ def satirlar(kaynak, yol):
                 if (r.get("quality") or "good") not in ("good", "excellent") or (r.get("category") or "") not in MAGPIE_TUR:
                     continue
                 yield {"mesaj": r["messages"], "model": "llama-3.1-405b-instruct", "alt": r.get("category")}
-            elif kaynak == "orca_odqa":
+            elif kaynak in ("orca_odqa", "orca_fermi"):
                 yield {"mesaj": [m for m in json.loads(r["messages"]) if m["role"] != "system" or m["content"].strip()], "model": "gpt-4"}
             elif kaynak == "openorca":
                 q = (r["question"] or "").strip()
-                if len(q) > 300 or "\n" in q or FLAN.search(q):
+                if len(q) > (500 if ASTRO_KIP else 300) or "\n" in q or FLAN.search(q):
                     continue
                 yield {"mesaj": [{"role": "user", "content": q}, {"role": "assistant", "content": r["response"] or ""}], "model": "gpt-4/gpt-3.5"}
             elif kaynak in ("magpie_l31", "magpie_q25", "magpie_q2air"):
-                if r.get("task_category") not in MAGPIE_PRO_TUR or r.get("input_quality") not in ("good", "excellent") or \
+                if (not ASTRO_KIP and r.get("task_category") not in MAGPIE_PRO_TUR) or \
+                        r.get("task_category") in ("Coding & Debugging", "Math", "Role playing", "Creative writing", "Editing") or \
+                        r.get("input_quality") not in (("average", "good", "excellent") if ASTRO_KIP else ("good", "excellent")) or \
                         not str(r.get("llama_guard_2") or "safe").startswith("safe") or r.get("language") not in (None, "EN"):
                     continue
                 yield {"mesaj": [{"role": "user" if c["from"] == "human" else "assistant", "content": c["value"]} for c in r["conversations"]],
@@ -266,6 +272,9 @@ def _cikar_is(args):
             if GOREV.search(q0) and YARATICI.search(q0):
                 say["at: yaratıcı görev"] += 1
                 continue
+            kw0 = len({x.group(0).lower() for x in EN_KW.finditer(q0)})
+            if ASTRO_KIP and kw0 == 0 and random.random() > 0.03:  # %3'ü fastText negatifi için kalır
+                continue
             say["aday"] += 1
             r.pop("mesaj")
             r.update(kaynak=kaynak, mesajlar=turlar, kw=len({x.group(0).lower() for x in EN_KW.finditer(q0)}),
@@ -311,7 +320,7 @@ def egit(klasor, tohum, rng):
         q = r["mesajlar"][0]["soru"]
         if r["zor"] and r["kw"]:
             zor.append(f"{NEG} " + ft_satir(q))
-        elif r["kw"] == 0 and rng.random() < 0.05:
+        elif r["kw"] == 0 and rng.random() < (1.0 if ASTRO_KIP else 0.05):
             rastgele.append(f"{NEG} " + ft_satir(q))
         if r["zacik"] is not None and rng.random() < 0.2:
             acik[r["zacik"]].append(("__label__evet " if r["zacik"] else "__label__hayir ") + ft_satir(q))
@@ -434,8 +443,12 @@ def main():
     ap.add_argument("--en_cok_parca", type=int, default=1900)
     ap.add_argument("--genel_butce_M", type=float, default=3000.0)
     ap.add_argument("--llama", action="store_true", help="Llama lisanslı Magpie setlerini de ekle")
+    ap.add_argument("--yalniz_astro", action="store_true", help="yalnız astronomi sohbetleri (genel bütçe 0 olur)")
     ap.add_argument("--kaynaklar", default="", help="virgüllü liste; boşsa hepsi")
     a = ap.parse_args()
+    global ASTRO_KIP
+    if a.yalniz_astro:
+        ASTRO_KIP, a.genel_butce_M = True, 0.0
     isler = []
     kaynak = dict(KAYNAK, **(LLAMA_KAYNAK if a.llama else {}))
     if a.kaynaklar:
