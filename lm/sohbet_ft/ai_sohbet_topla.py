@@ -38,6 +38,12 @@ KAYNAK = {
     "magpie_q25": [f"{HF}/Magpie-Align/Magpie-Qwen2.5-Pro-1M-v0.1/resolve/main/data/train-{i:05d}-of-00016.parquet" for i in range(16)],
     "orca_fermi": [f"{HF}/microsoft/orca-agentinstruct-1M-v1/resolve/main/data/fermi-00000-of-00001.parquet"],
     "magpie_q2air": [f"{HF}/Magpie-Align/Magpie-Qwen2-Air-3M-v0.1/resolve/main/data/train-{i:05d}-of-00028.parquet" for i in range(28)],
+    # 4. tur (astronomi hacmi, yalnız CPU)
+    "magpie_q2pro": [f"{HF}/Magpie-Align/Magpie-Qwen2-Pro-1M-v0.1/resolve/main/data/train-{i:05d}-of-00009.parquet" for i in range(9)],
+    "gooaq": [f"{HF}/sentence-transformers/gooaq/resolve/main/pair/train-{i:05d}-of-00002.parquet" for i in range(2)],
+    "mot_science": [f"{HF}/HuggingFaceTB/smoltalk2/resolve/main/SFT/Mixture_of_Thoughts_science_no_think-00000-of-00001.parquet"],
+    "ot3": [f"{HF}/HuggingFaceTB/smoltalk2/resolve/main/SFT/OpenThoughts3_1.2M_no_think_no_think-{i:05d}-of-00003.parquet" for i in range(3)],
+    "openhermes": [f"{HF}/HuggingFaceTB/smoltalk2/resolve/main/SFT/OpenHermes_2.5_no_think-{i:05d}-of-00002.parquet" for i in range(2)],
 }
 # Llama lisanslı (modelin adı "Llama" ile başlamalı): yalnız --llama ile
 LLAMA_KAYNAK = {
@@ -58,6 +64,11 @@ LISANS = {"ultrachat_tam": "MIT (openbmb/UltraChat)", "orca_odqa": "CDLA-Permiss
           "openorca": "MIT (Open-Orca/OpenOrca)", "magpie_l31": "Llama 3.1 Community License (Magpie-Align)",
           "magpie_q25": "Qwen License (Qwen2.5-72B-Instruct cevapları; 'Built with Qwen' notu)", "magpie_q2air": "Apache 2.0 (Qwen2-7B-Instruct cevapları)",
           "wildchat": "ODC-BY (allenai/WildChat-4.8M)", "magpie": "Apache 2.0 (HuggingFaceTB/smoltalk smol-magpie-ultra)",
+          "magpie_q2pro": "Tongyi Qianwen License (Qwen2-72B-Instruct cevapları; ticari serbest, 100M MAU sınırı, atıf)",
+          "gooaq": "Apache 2.0 (allenai/gooaq; Google snippet cevapları)",
+          "mot_science": "Apache 2.0 (open-r1/Mixture-of-Thoughts; DeepSeek-R1 cevapları MIT)",
+          "ot3": "Apache 2.0 (open-thoughts/OpenThoughts3; QwQ-32B cevapları Apache)",
+          "openhermes": "teknium/OpenHermes-2.5 (GPT-4 cevapları, gri nokta)",
           "ultrachat": "MIT (HuggingFaceH4/ultrachat_200k)", "everyday": "Apache 2.0 (HuggingFaceTB/smoltalk everyday-conversations)"}
 MAGPIE_TUR = {"information-seeking", "advice-seeking", "reasoning", "brainstorming", "planning"}
 
@@ -190,8 +201,9 @@ def satirlar(kaynak, yol):
     cols = {"wildchat": ["conversation_hash", "conversation", "language", "toxic", "redacted", "hashed_ip", "model"],
             "magpie": ["messages", "category", "quality"], "ultrachat": ["prompt_id", "messages"],
             "everyday": ["messages"], "orca_odqa": ["messages"], "orca_fermi": ["messages"], "openorca": ["question", "response"],
+            "magpie_q2pro": ["conversations", "task_category", "input_quality", "llama_guard_2", "language"],
+            "gooaq": ["question", "answer"], "mot_science": ["messages"], "ot3": ["messages"], "openhermes": ["messages"],
             "magpie_q25": ["conversations", "task_category", "input_quality", "llama_guard_2", "language"],
-            "orca_fermi": [f"{HF}/microsoft/orca-agentinstruct-1M-v1/resolve/main/data/fermi-00000-of-00001.parquet"],
     "magpie_q2air": ["conversations", "task_category", "input_quality", "llama_guard_2", "language"],
             "magpie_l31": ["conversations", "task_category", "input_quality", "llama_guard_2", "language"]}[kaynak]
     cols = [c for c in cols if c in f.schema_arrow.names]
@@ -213,14 +225,30 @@ def satirlar(kaynak, yol):
                 if len(q) > (500 if ASTRO_KIP else 300) or "\n" in q or FLAN.search(q):
                     continue
                 yield {"mesaj": [{"role": "user", "content": q}, {"role": "assistant", "content": r["response"] or ""}], "model": "gpt-4/gpt-3.5"}
-            elif kaynak in ("magpie_l31", "magpie_q25", "magpie_q2air"):
+            elif kaynak == "gooaq":
+                q, a = (r["question"] or "").strip(), (r["answer"] or "").strip()
+                a = re.sub(r"^(?:[A-Z][a-z]{2} \d{1,2}, \d{4}|\d{1,2} [A-Z][a-z]{2} \d{4})\s*[—-]\s*", "", a)  # "Jan 5, 2021 — "
+                if a.endswith("…") or a.endswith("..."):  # kesik snippet: son tam cümleye kadar
+                    a = a[: a.rstrip(".…").rfind(". ") + 1].strip()
+                if not q.endswith("?"):
+                    q = q[:1].upper() + q[1:] + "?"
+                else:
+                    q = q[:1].upper() + q[1:]
+                yield {"mesaj": [{"role": "user", "content": q}, {"role": "assistant", "content": a}], "model": "google-snippet"}
+            elif kaynak in ("mot_science", "ot3", "openhermes"):
+                msg = []
+                for m in r["messages"]:
+                    c = re.sub(r"(?s)<think>.*?</think>", "", m.get("content") or "").strip()
+                    msg.append({"role": m["role"], "content": c})
+                yield {"mesaj": msg, "model": {"mot_science": "deepseek-r1", "ot3": "qwq-32b"}.get(kaynak, "gpt-4")}
+            elif kaynak in ("magpie_l31", "magpie_q25", "magpie_q2air", "magpie_q2pro"):
                 if (not ASTRO_KIP and r.get("task_category") not in MAGPIE_PRO_TUR) or \
                         r.get("task_category") in ("Coding & Debugging", "Math", "Role playing", "Creative writing", "Editing") or \
                         r.get("input_quality") not in (("average", "good", "excellent") if ASTRO_KIP else ("good", "excellent")) or \
                         not str(r.get("llama_guard_2") or "safe").startswith("safe") or r.get("language") not in (None, "EN"):
                     continue
                 yield {"mesaj": [{"role": "user" if c["from"] == "human" else "assistant", "content": c["value"]} for c in r["conversations"]],
-                       "model": {"magpie_l31": "llama-3.1-70b-instruct", "magpie_q25": "qwen2.5-72b-instruct"}.get(kaynak, "qwen2-7b-instruct")}
+                       "model": {"magpie_l31": "llama-3.1-70b-instruct", "magpie_q25": "qwen2.5-72b-instruct", "magpie_q2pro": "qwen2-72b-instruct"}.get(kaynak, "qwen2-7b-instruct")}
             else:
                 yield {"mesaj": r["messages"], "model": "gpt-3.5-turbo" if kaynak == "ultrachat" else "llama-3.1-70b-instruct"}
 
