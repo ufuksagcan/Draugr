@@ -44,7 +44,32 @@ KAYNAK = {
     "mot_science": [f"{HF}/HuggingFaceTB/smoltalk2/resolve/main/SFT/Mixture_of_Thoughts_science_no_think-00000-of-00001.parquet"],
     "ot3": [f"{HF}/HuggingFaceTB/smoltalk2/resolve/main/SFT/OpenThoughts3_1.2M_no_think_no_think-{i:05d}-of-00003.parquet" for i in range(3)],
     "openhermes": [f"{HF}/HuggingFaceTB/smoltalk2/resolve/main/SFT/OpenHermes_2.5_no_think-{i:05d}-of-00002.parquet" for i in range(2)],
+    # 5. tur: Ufuk'un onayladığı ana astronomi kaynakları
+    "rqa": [f"{HF}/nvidia/Nemotron-Pretraining-Specialized-v1/resolve/main/Nemotron-Pretraining-RQA/part_{i:06d}.parquet" for i in range(175)],
+    "se_astro": [f"{HF}/HuggingFaceH4/stack-exchange-preferences/resolve/main/data/astronomy.stackexchange.com/train-00000-of-00001.parquet"],
+    "se_space": [f"{HF}/HuggingFaceH4/stack-exchange-preferences/resolve/main/data/space.stackexchange.com/train-00000-of-00001.parquet"],
+    "se_earth": [f"{HF}/HuggingFaceH4/stack-exchange-preferences/resolve/main/data/earthscience.stackexchange.com/train-00000-of-00001.parquet"],
+    "se_physics": [f"{HF}/HuggingFaceH4/stack-exchange-preferences/resolve/main/data/physics.stackexchange.com/train-{i:05d}-of-00005.parquet" for i in range(5)],
 }
+SE_KAYNAK = {"se_astro", "se_space", "se_earth", "se_physics"}
+CEVAP_UST = {"rqa": 1100}  # RQA cevapları uzun; asıl sınır 2k pencere (--en_cok_parca)
+# RQA: Qwen biçimi "Question: … <düşünme> Answer: …"; gpt-oss biçimi "<soru> We need … <cevap>"
+RQA_DUSUNME = re.compile(r"\n\s*\n(?=(?:Okay|Ok|Alright|Hmm+|Well|So,|Let me|Let's|First,|I need|We need|We have|We must|We are|We should|The user|This is a|Got it)\b)")
+RQA_CEVAP_OSS = re.compile(r"\n\s*\n(?=\*\*(?:Answer|Solution|Final answer|Final Answer)\b|#{1,3} |---\s*\n|\*\*\(?a\)|\*\*1\.)")
+KAYNAKCA_KES = re.compile(r"\n\s*(?:#+\s*|\*\*)?(?:References|Sources|Further [Rr]eading|Bibliography|Key references|References for[^\n]{0,40})\s*:?\**\s*\n", re.I)
+RQA_ORNEK = []  # ayrıştırılamayan gpt-oss metinlerinden örnek (inceleme için)
+
+
+def html_metin(h):
+    import html as _h
+    h = re.sub(r"(?is)<pre[^>]*>.*?</pre>", "\n```kod```\n", h)
+    h = re.sub(r"(?is)<a [^>]*>(.*?)</a>", r"\1", h)
+    h = re.sub(r"(?is)<li[^>]*>", "\n- ", h)
+    h = re.sub(r"(?is)<(?:br|/p|/h\d|/li|/blockquote|hr)[^>]*>", "\n", h)
+    h = re.sub(r"(?s)<[^>]+>", "", h)
+    h = _h.unescape(h)
+    h = re.sub(r"https?://\S+", "", h)
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+", " ", h)).strip()
 # Llama lisanslı (modelin adı "Llama" ile başlamalı): yalnız --llama ile
 LLAMA_KAYNAK = {
     "magpie_l31": [f"{HF}/Magpie-Align/Magpie-Llama-3.1-Pro-1M-v0.1/resolve/main/data/train-{i:05d}-of-00011.parquet" for i in range(11)],
@@ -69,6 +94,11 @@ LISANS = {"ultrachat_tam": "MIT (openbmb/UltraChat)", "orca_odqa": "CDLA-Permiss
           "mot_science": "Apache 2.0 (open-r1/Mixture-of-Thoughts; DeepSeek-R1 cevapları MIT)",
           "ot3": "Apache 2.0 (open-thoughts/OpenThoughts3; QwQ-32B cevapları Apache)",
           "openhermes": "teknium/OpenHermes-2.5 (GPT-4 cevapları, gri nokta)",
+          "rqa": "CC BY 4.0 (nvidia/Nemotron-Pretraining-Specialized-v1 RQA; Qwen3-235B-Thinking / gpt-oss-120b cevapları, Apache 2.0)",
+          "se_astro": "CC BY-SA 4.0 (HuggingFaceH4/stack-exchange-preferences, insan yazımı)",
+          "se_space": "CC BY-SA 4.0 (HuggingFaceH4/stack-exchange-preferences, insan yazımı)",
+          "se_earth": "CC BY-SA 4.0 (HuggingFaceH4/stack-exchange-preferences, insan yazımı)",
+          "se_physics": "CC BY-SA 4.0 (HuggingFaceH4/stack-exchange-preferences, insan yazımı)",
           "ultrachat": "MIT (HuggingFaceH4/ultrachat_200k)", "everyday": "Apache 2.0 (HuggingFaceTB/smoltalk everyday-conversations)"}
 MAGPIE_TUR = {"information-seeking", "advice-seeking", "reasoning", "brainstorming", "planning"}
 
@@ -153,14 +183,14 @@ def acilis_sil(a):
     return a[:1].upper() + a[1:]
 
 
-def tur_neden(q, a):
+def tur_neden(q, a, ust=None):
     """Bir soru-cevap turunu sert kurallarla değerlendirir; geçerse None, yoksa atılma nedeni."""
     if not q or not a:
         return "boş"
     if len(q) < 8 or len(q) > SORU_EN_COK:
         return "soru uzunluğu"
     n = len(a.split())
-    if n < CEVAP_EN_AZ or n > CEVAP_EN_COK:
+    if n < CEVAP_EN_AZ or n > (ust or CEVAP_EN_COK):
         return "cevap uzunluğu"
     if not ingilizce(q) or not ingilizce(a[:2000]):
         return "dil"
@@ -202,6 +232,8 @@ def satirlar(kaynak, yol):
             "magpie": ["messages", "category", "quality"], "ultrachat": ["prompt_id", "messages"],
             "everyday": ["messages"], "orca_odqa": ["messages"], "orca_fermi": ["messages"], "openorca": ["question", "response"],
             "magpie_q2pro": ["conversations", "task_category", "input_quality", "llama_guard_2", "language"],
+            "rqa": ["text", "metadata"], "se_astro": ["qid", "question", "answers"], "se_space": ["qid", "question", "answers"],
+            "se_earth": ["qid", "question", "answers"], "se_physics": ["qid", "question", "answers"],
             "gooaq": ["question", "answer"], "mot_science": ["messages"], "ot3": ["messages"], "openhermes": ["messages"],
             "magpie_q25": ["conversations", "task_category", "input_quality", "llama_guard_2", "language"],
     "magpie_q2air": ["conversations", "task_category", "input_quality", "llama_guard_2", "language"],
@@ -225,6 +257,45 @@ def satirlar(kaynak, yol):
                 if len(q) > (500 if ASTRO_KIP else 300) or "\n" in q or FLAN.search(q):
                     continue
                 yield {"mesaj": [{"role": "user", "content": q}, {"role": "assistant", "content": r["response"] or ""}], "model": "gpt-4/gpt-3.5"}
+            elif kaynak == "rqa":
+                t = r["text"] or ""
+                if ASTRO_KIP and not EN_KW.search(t[:2000]) and random.random() > 0.03:
+                    continue
+                mdl = (r.get("metadata") or {}).get("models_used") or ""
+                if t.startswith("Question:"):
+                    i = t.rfind("\nAnswer:")
+                    if i < 0:
+                        yield {"mesaj": [], "model": "rqa_ayrisamadi"}
+                        continue
+                    q, a = t[9:i], t[i + 8:]
+                    d = RQA_DUSUNME.search(q)
+                    if not d:
+                        yield {"mesaj": [], "model": "rqa_ayrisamadi"}
+                        continue
+                    q = q[: d.start()]
+                else:
+                    d = RQA_DUSUNME.search(t)
+                    c = RQA_CEVAP_OSS.search(t, d.end()) if d else None
+                    if not c:
+                        if len(RQA_ORNEK) < 5:
+                            RQA_ORNEK.append(t[-3000:])
+                        yield {"mesaj": [], "model": "rqa_ayrisamadi"}
+                        continue
+                    q, a = t[: d.start()], t[c.end():]
+                k = KAYNAKCA_KES.search(a)
+                if k:
+                    a = a[: k.start()]
+                yield {"mesaj": [{"role": "user", "content": q.strip()}, {"role": "assistant", "content": a.strip()}], "model": mdl}
+            elif kaynak in SE_KAYNAK:
+                if "<img" in (r["question"] or ""):
+                    continue
+                cv = [x for x in (r["answers"] or []) if (x.get("pm_score") or 0) >= 2]
+                if not cv:
+                    continue
+                en = max(cv, key=lambda x: (x.get("selected") or False, x.get("pm_score") or 0))
+                yield {"mesaj": [{"role": "user", "content": html_metin(r["question"] or "")},
+                                 {"role": "assistant", "content": html_metin(en.get("text") or "")}],
+                       "model": "insan", "kid": f"{kaynak}:{r.get('qid')}"}
             elif kaynak == "gooaq":
                 q, a = (r["question"] or "").strip(), (r["answer"] or "").strip()
                 a = re.sub(r"^(?:[A-Z][a-z]{2} \d{1,2}, \d{4}|\d{1,2} [A-Z][a-z]{2} \d{4})\s*[—-]\s*", "", a)  # "Jan 5, 2021 — "
@@ -279,6 +350,9 @@ def _cikar_is(args):
     with gzip.open(gec, "wt") as g:
         for r in satirlar(kaynak, yol):
             say["sohbet"] += 1
+            if r.get("model") == "rqa_ayrisamadi":
+                say["at: rqa ayrışmadı"] += 1
+                continue
             m = [x for x in r["mesaj"] if x["role"] in ("user", "assistant")]
             if any(x["role"] == "system" for x in r["mesaj"]):
                 say["at: sistem istemi"] += 1
@@ -288,7 +362,7 @@ def _cikar_is(args):
                 if m[i]["role"] != "user" or m[i + 1]["role"] != "assistant" or len(turlar) >= TUR_EN_COK:
                     break
                 q, a = (m[i]["content"] or "").strip(), acilis_sil(md_temizle((m[i + 1]["content"] or "").strip()))
-                neden = tur_neden(q, a)
+                neden = tur_neden(q, a, CEVAP_UST.get(kaynak))
                 if neden:
                     if not turlar:
                         say["at: " + neden] += 1
@@ -309,6 +383,8 @@ def _cikar_is(args):
                      zor=bool(ZOR_NEG.search(q0)), zacik=zayif_acik(q0))
             g.write(json.dumps(r, ensure_ascii=False) + "\n")
     os.remove(yol)
+    if RQA_ORNEK:
+        json.dump(RQA_ORNEK, open(cik + ".ornek.json", "w"))
     os.replace(gec, cik)
     json.dump(say, open(cik + ".say", "w"))
     return ad, say
