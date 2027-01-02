@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 
 KELIME = re.compile(r"\w+", re.U)
 DOKUNMA = {"kart_seti"}  # kart kullanım seti ayrı denetlendi
+ATLA_KAYNAK = {"ai_openhermes"}  # FLAN/çeviri kalıntısı, örneklerde çoğu kirli
 INSAN = {"se_astronomy", "se_physics", "se_space", "oasst2_en"}
 
 I = re.IGNORECASE
@@ -31,6 +32,9 @@ KURAL = {
     "url": re.compile(r"https?://|www\.\w", I),
     "kaynakca": re.compile(r"(?m)^\s*(?:References|Sources|Citations|Bibliography)\s*:?\s*$|\[\d{1,2}\](?:\s*\[\d{1,2}\])*", I),
     "sik": re.compile(r"(?m)^\s*\(?[A-Da-d][.)]\s+\S.*\n\s*\(?[B-Eb-e][.)]\s+\S|\b(?:correct|right) (?:answer|option) is\s*\(?[A-Ea-e]\b|\bthe answer is\s*\(?[A-E]\)", I),
+    "sik_ic": re.compile(r"\b[A-Da-d][.)] [^\n]{1,120}?\s[B-Eb-e][.)] [^\n]{1,120}?\s[C-Ec-e][.)] |\bOptions:\s*(?:\n|-)|\bLet's (?:give|think)|\bHmmm?,? let me think", I),
+    "liste_str": re.compile(r"^\s*\[['\"]"),
+    "adim": re.compile(r"^\s*Step 1:"),
     "kod": re.compile(r"```|\bdef \w+\(|#include|console\.log|\bpublic static\b"),
     "formul": re.compile(r"\\\(|\\\[|\\frac|\\sqrt|\\begin|\$\$|\\boxed"),
     "dolgu_baslangic": re.compile(r"^(?:Sure|Certainly|Of course|Absolutely|Great question|Good question)[!,.]", I),
@@ -51,6 +55,10 @@ def isaretler(r):
                 continue  # insan cevaplarında bağlantı, kaynak, formül ve çekince doğal
             if ad == "dolgu_baslangic":
                 continue  # yalnız sayılır, satır atılmaz (aşağıda kırpılır)
+            if ad == "sik_ic":
+                if rx.search(q):
+                    out.append(ad)
+                continue
             if rx.search(a) or (ad in ("sik", "baglam", "kimlik") and rx.search(q)):
                 out.append(ad)
         # tekrar eden satırlar (dejenerasyon)
@@ -88,90 +96,150 @@ def ft_egit(satir, yol):
     return c.stdout.strip()
 
 
+AYAR = [(2, 32, 6), (3, 32, 8), (2, 64, 10)]  # tur başına (wordNgrams, dim, epoch): farklı bakışlar
+
+
+def _isaret_yazi(m):
+    r = {"kaynak": m[-1]["k"], "mesajlar": m[:-1]}
+    return isaretler(r), yazi(r)
+
+
+def ft_egit_ayar(satir, yol, ng, dim, ep):
+    random.Random(0).shuffle(satir)
+    n = max(500, len(satir) // 30)
+    open(yol + ".val", "w").write("\n".join(satir[:n]) + "\n")
+    open(yol + ".tr", "w").write("\n".join(satir[n:]) + "\n")
+    kod = (f"import fasttext,sys;m=fasttext.train_supervised(sys.argv[1]+'.tr',dim={dim},epoch={ep},lr=0.1,wordNgrams={ng},minCount=3,"
+           "bucket=400000,thread=4,seed=1,verbose=0);m.save_model(sys.argv[1]);n,p,r=m.test(sys.argv[1]+'.val');print(n,round(p,4))")
+    c = subprocess.run([sys.executable, "-c", kod, yol], capture_output=True, text=True)
+    if c.returncode:
+        raise RuntimeError(c.stderr[-2000:])
+    return c.stdout.strip()
+
+
+def _oku(dosyalar):
+    for f in dosyalar:
+        for l in (gzip.open(f, "rt") if f.endswith(".gz") else open(f)):
+            yield l
+
+
+def _isle(l):
+    """Tek satır: (id, kaynak, durum, neden_on, yazi). durum: S sabit, A atla, K kural, C canlı."""
+    r = json.loads(l)
+    k = r.get("kaynak")
+    if k in DOKUNMA:
+        return r.get("id"), k, "S", "", "", 0
+    if k in ATLA_KAYNAK:
+        return r.get("id"), k, "A", "kaynak atlandı", "", 0
+    dolgu_kirp(r)
+    h = hash(" ".join(KELIME.findall(r["mesajlar"][0]["cevap"].lower())[:60]))
+    isa = isaretler(r)
+    return r.get("id"), k, ("K" if isa else "C"), ("kural:" + isa[0] if isa else ""), yazi(r), h
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--girdi", required=True)
+    ap.add_argument("--girdi", required=True, help="train*.jsonl(.gz) ya da sohbet/train*.jsonl içeren klasör")
     ap.add_argument("--cikti", required=True)
     ap.add_argument("--tur", type=int, default=3)
     ap.add_argument("--esik", type=float, default=0.9)
     ap.add_argument("--esik_insan", type=float, default=0.98)
+    ap.add_argument("--isci", type=int, default=3)
     a = ap.parse_args()
     os.makedirs(a.cikti, exist_ok=True)
     import fasttext
+    from multiprocessing import Pool
     fasttext.FastText.eprint = lambda *x, **k: None
-    satirlar = []
-    for f in sorted(glob.glob(os.path.join(a.girdi, "train_*.jsonl.gz"))):
-        for l in gzip.open(f, "rt"):
-            satirlar.append(json.loads(l))
-    rapor = {"girdi": len(satirlar), "turlar": []}
-    atilan = []
-    canli = [r for r in satirlar if r.get("kaynak") not in DOKUNMA]
-    sabit = [r for r in satirlar if r.get("kaynak") in DOKUNMA]
-    for r in canli:
-        dolgu_kirp(r)
+    dosyalar = sorted(glob.glob(os.path.join(a.girdi, "train*.jsonl*")) + glob.glob(os.path.join(a.girdi, "sohbet", "train*.jsonl*")))
+    # 1. geçiş: kurallar + yazı (yazı diske, bellekte yalnız küçük kayıtlar)
+    kay, cevap_id, on = [], {}, Counter()
+    yazi_yol = os.path.join(a.cikti, "_yazi.txt")
+    with open(yazi_yol, "w") as yf, Pool(a.isci) as havuz:
+        for i, (rid, k, d, neden, yz, h) in enumerate(havuz.imap(_isle, _oku(dosyalar), chunksize=500)):
+            if d in ("K", "C"):
+                if h in cevap_id and cevap_id[h] != rid:
+                    d, neden = "T", "tekrar cevap"
+                else:
+                    cevap_id.setdefault(h, rid)
+            if neden:
+                on[neden] += 1
+            kay.append([d, neden, k, 0.0])
+            yf.write((yz or "bos").replace("\n", " ") + "\n")
+    del cevap_id
+    rapor = {"girdi": len(kay), "dosyalar": dosyalar, "kurallar": dict(on.most_common()), "turlar": []}
+    print(json.dumps(rapor["kurallar"], ensure_ascii=False), flush=True)
+    neg_yol = os.path.join(a.cikti, "_neg.txt")
+    with open(neg_yol, "w") as nf:
+        for (d, *_), yz in zip(kay, open(yazi_yol)):
+            if d in ("K", "T") and len(yz.split()) >= 5:
+                nf.write("__label__kirli " + yz)
+    n_neg = sum(1 for _ in open(neg_yol))
     for tur in range(1, a.tur + 1):
-        isa = [isaretler(r) for r in canli]
-        say = Counter(x for s in isa for x in s)
-        poz, neg = [], []
+        ng, dim, ep = AYAR[(tur - 1) % len(AYAR)]
         rng = random.Random(tur)
-        for r, s in zip(canli, isa):
-            t = yazi(r)
-            if len(t.split()) < 5:
-                continue
-            if s:
-                neg.append("__label__kirli " + t)
-            elif rng.random() < 0.5:
-                poz.append("__label__temiz " + t)
-        poz = poz[: 3 * len(neg)]
+        canli = sum(1 for x in kay if x[0] == "C")
+        oran = min(1.0, 3 * n_neg / max(1, canli))
+        satir = [l.rstrip("\n") for l in open(neg_yol)]
+        for x, yz in zip(kay, open(yazi_yol)):
+            if x[0] == "C" and rng.random() < oran and len(yz.split()) >= 5:
+                satir.append("__label__temiz " + yz.rstrip("\n"))
         yol = os.path.join(a.cikti, f"kirli_t{tur}.bin")
-        dogruluk = ft_egit(poz + neg, yol)
+        dogruluk = ft_egit_ayar(satir, yol, ng, dim, ep)
+        n_poz = len(satir) - n_neg
+        del satir
         m = fasttext.load_model(yol)
-        kalan, tur_at = [], Counter()
-        for r, s in zip(canli, isa):
-            lab, p = m.predict(yazi(r) or "bos", k=2)
-            pk = dict(zip(lab, p)).get("__label__kirli", 0.0)
-            r["p_kirli"] = round(float(pk), 4)
-            esik = a.esik_insan if r.get("kaynak") in INSAN else a.esik
-            if s:
-                neden = "kural:" + s[0]
-            elif pk >= esik:
-                neden = "fasttext"
-            else:
-                kalan.append(r)
+        n_at = 0
+        for x, yz in zip(kay, open(yazi_yol)):
+            if x[0] != "C":
                 continue
-            tur_at[neden] += 1
-            r["_neden"], r["_tur"] = neden, tur
-            atilan.append(r)
-        rapor["turlar"].append({"tur": tur, "isaret": dict(say), "ft": dogruluk, "poz": len(poz), "neg": len(neg),
-                                "atilan": dict(tur_at), "kalan": len(kalan) + len(sabit)})
+            lab, p = m.predict(yz.rstrip("\n") or "bos", k=2)
+            pk = float(dict(zip(lab, p)).get("__label__kirli", 0.0))
+            x[3] = max(x[3], round(pk, 4))
+            if pk >= (a.esik_insan if x[2] in INSAN else a.esik):
+                x[0], x[1] = "F", f"fasttext t{tur}"
+                n_at += 1
+        rapor["turlar"].append({"tur": tur, "ayar": [ng, dim, ep], "ft": dogruluk, "poz": n_poz, "neg": n_neg,
+                                "atilan": n_at, "kalan": sum(1 for x in kay if x[0] in ("C", "S"))})
         print(json.dumps(rapor["turlar"][-1], ensure_ascii=False), flush=True)
-        canli = kalan
-    son = canli + sabit
-    random.Random(0).shuffle(son)
-    k, parca = 0, 200_000
-    for i in range(0, len(son), parca):
-        with gzip.open(os.path.join(a.cikti, f"train_{k:02d}.jsonl.gz"), "wt") as g:
-            for r in son[i:i + parca]:
-                g.write(json.dumps(r, ensure_ascii=False) + "\n")
-        k += 1
-    with gzip.open(os.path.join(a.cikti, "atilan.jsonl.gz"), "wt") as g:
-        for r in atilan:
+    # 3. geçiş: yaz
+    tk, ak, ornek = Counter(), Counter(), defaultdict(list)
+    rng = random.Random(1)
+    k, n_yaz, parca = 0, 0, 200_000
+    g = gzip.open(os.path.join(a.cikti, "train_00.jsonl.gz"), "wt")
+    at = gzip.open(os.path.join(a.cikti, "atilan.jsonl.gz"), "wt")
+    for x, l in zip(kay, _oku(dosyalar)):
+        r = json.loads(l)
+        if x[0] in ("C", "S"):
+            if x[0] == "C":
+                dolgu_kirp(r)
+                r["p_kirli"] = x[3]
+            if n_yaz and n_yaz % parca == 0:
+                g.close()
+                k += 1
+                g = gzip.open(os.path.join(a.cikti, f"train_{k:02d}.jsonl.gz"), "wt")
             g.write(json.dumps(r, ensure_ascii=False) + "\n")
-    tk = Counter((r.get("kaynak"), r.get("tur")) for r in son)
-    ak = Counter((r.get("kaynak"), r["_neden"]) for r in atilan)
-    rapor.update(cikti=len(son), kalan_kaynak={f"{x[0]}|{x[1]}": n for x, n in tk.most_common()},
-                 atilan_kaynak={f"{x[0]}|{x[1]}": n for x, n in ak.most_common()})
+            n_yaz += 1
+            tk[f"{r.get('kaynak')}|{r.get('tur')}"] += 1
+        else:
+            r["_neden"], r["p_kirli"] = x[1], x[3]
+            at.write(json.dumps(r, ensure_ascii=False) + "\n")
+            ak[f"{r.get('kaynak')}|{x[1]}"] += 1
+            o = ornek[x[1]]
+            if len(o) < 10:
+                o.append(r)
+            elif rng.random() < 0.01:
+                o[rng.randrange(10)] = r
+    g.close()
+    at.close()
+    os.remove(yazi_yol)
+    rapor.update(cikti=n_yaz, kalan_kaynak=dict(tk.most_common()), atilan_kaynak=dict(ak.most_common()))
     json.dump(rapor, open(os.path.join(a.cikti, "temizlik_ozet.json"), "w"), ensure_ascii=False, indent=1)
-    # inceleme: her neden için rastgele örnek
-    by = defaultdict(list)
-    for r in atilan:
-        by[r["_neden"]].append(r)
     with open(os.path.join(a.cikti, "inceleme.md"), "w") as f:
-        for n, rs in sorted(by.items()):
-            f.write(f"\n## {n} ({len(rs)})\n")
-            for r in random.Random(1).sample(rs, min(8, len(rs))):
+        for n, rs in sorted(ornek.items()):
+            f.write(f"\n## {n} ({on.get(n) or sum(v for kk, v in ak.items() if kk.endswith('|' + n))})\n")
+            for r in rs:
                 t = r["mesajlar"][0]
-                f.write(f"\n- [{r.get('kaynak')}/{r.get('tur')} p={r['p_kirli']}] Q: {t['soru'][:200]!r}\n  A: {t['cevap'][:400]!r}\n")
+                f.write(f"\n- [{r.get('kaynak')}/{r.get('tur')} p={r.get('p_kirli')}] Q: {t['soru'][:200]!r}\n  A: {t['cevap'][:400]!r}\n")
 
 
 if __name__ == "__main__":
